@@ -5,4 +5,5 @@ Its licence is kept whole in LICENSE. What changed is in this repository's histo
 The aria2 wire words of the original ("hd*" fields, "hd." methods) are kept so that MoonFiles and any aria2 client keep speaking to it.
 
 It also carries foolmoon-core (crates/foolmoon-core, MIT, zaorenn), copied whole from the FoolMoon launcher.
-Vendored crates (vendor/librqbit, vendor/librqbit-dualstack-sockets) keep their own licences in their folders.
+Vendored crates (vendor/librqbit, vendor/librqbit-dualstack-sockets) keep their own licences in their folders. MoonGet changes one
+line in vendor/librqbit/src/session.rs (Session::stop waits only when there are torrents), marked "(MoonGet)", and lends the list it pauses so it can still be counted.

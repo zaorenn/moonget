@@ -1089,14 +1089,17 @@ impl Session {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        for torrent in torrents {
+        for torrent in &torrents {
             if let Err(e) = torrent.pause() {
                 debug!("error pausing torrent: {e:#}");
             }
         }
         self.cancellation_token.cancel();
-        // this sucks, but hopefully will be enough
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // (MoonGet) the wait lets paused torrents flush what they hold; with none there is nothing to wait for, and a download
+        // manager with only links in it closed a second late every time
+        if !torrents.is_empty() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     /// Run a callback given the currently managed torrents.
