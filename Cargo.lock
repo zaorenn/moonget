@@ -762,7 +762,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide",
+ "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
 
@@ -771,6 +771,16 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "foolmoon-core"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -1031,45 +1041,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
-name = "hd-engine"
-version = "0.2.1"
-dependencies = [
- "serde",
- "serde_json",
- "sha2",
- "ureq",
-]
-
-[[package]]
-name = "hd-torrent"
-version = "0.2.1"
-dependencies = [
- "anyhow",
- "axum",
- "base64",
- "bytes",
- "claxon",
- "encoding_rs",
- "filmcraft-ac3",
- "filmcraft-isobmff",
- "filmcraft-matroska",
- "flacenc",
- "fs4",
- "futures",
- "librqbit",
- "librqbit-core",
- "oxideav-dts",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "truehd",
-]
-
-[[package]]
 name = "heapless"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1187,25 +1158,6 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "hyperdownload"
-version = "0.2.1"
-dependencies = [
- "anyhow",
- "axum",
- "base64",
- "bytes",
- "embed-resource",
- "getrandom 0.3.4",
- "hd-engine",
- "hd-torrent",
- "serde",
- "serde_json",
- "tokio",
- "ureq",
- "windows-registry",
 ]
 
 [[package]]
@@ -1977,6 +1929,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "mg-engine"
+version = "0.2.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
+name = "mg-torrent"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64",
+ "bytes",
+ "claxon",
+ "encoding_rs",
+ "filmcraft-ac3",
+ "filmcraft-isobmff",
+ "filmcraft-matroska",
+ "flacenc",
+ "fs4",
+ "futures",
+ "librqbit",
+ "librqbit-core",
+ "oxideav-dts",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "truehd",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1990,6 +1981,15 @@ checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
  "unicase",
+]
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
 ]
 
 [[package]]
@@ -2011,6 +2011,26 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moonget"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64",
+ "bytes",
+ "embed-resource",
+ "foolmoon-core",
+ "getrandom 0.3.4",
+ "mg-engine",
+ "mg-torrent",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+ "windows-registry",
 ]
 
 [[package]]

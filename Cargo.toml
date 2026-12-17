@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hd-engine", "crates/hd-torrent", "crates/hyperdownload"]
+members = ["crates/mg-engine", "crates/mg-torrent", "crates/moonget"]
 
 [workspace.package]
 version = "0.2.1"
@@ -9,8 +9,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-hd-engine = { path = "crates/hd-engine" }
-hd-torrent = { path = "crates/hd-torrent" }
+mg-engine = { path = "crates/mg-engine" }
+mg-torrent = { path = "crates/mg-torrent" }
 # no gzip: a download is asked for in byte ranges, and a compressed answer would break them
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 serde = { version = "1", features = ["derive"] }

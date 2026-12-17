@@ -81,24 +81,24 @@ async function run(name, { holdDelay, item, hostAnswers = () => ({ ok: true }), 
   const results = [];
   for (const holdDelay of [1, 80]) {
     const speed = holdDelay === 1 ? "hold first" : "hold lands late";
-    results.push(await run(`a big file is taken (${speed})`, { holdDelay, item: big }, { state: "cancelled", said: "taken by HyperDownload" }));
+    results.push(await run(`a big file is taken (${speed})`, { holdDelay, item: big }, { state: "cancelled", said: "taken by MoonGet" }));
     // the case of issue 1: left to the browser, the download has to RUN there, whenever the hold lands
     results.push(await run(`a small file runs on in the browser (${speed})`, { holdDelay, item: small }, { state: "in_progress", said: "left to the browser: small file" }));
     results.push(
       await run(
-        `a file HyperDownload refuses runs on in the browser (${speed})`,
+        `a file MoonGet refuses runs on in the browser (${speed})`,
         { holdDelay, item: big, hostAnswers: () => ({ ok: false, error: "not running" }) },
-        { state: "in_progress", said: "left to the browser: HyperDownload: not running" }
+        { state: "in_progress", said: "left to the browser: MoonGet: not running" }
       )
     );
     results.push(await run(`an excluded site's file runs on in the browser (${speed})`, { holdDelay, item: big, stored: { excluded: ["example.com"] } }, { state: "in_progress", said: "left to the browser: site left" }));
   }
   // issue 12: "Save image as..." on a big (or unsized) file keeps the browser's own Save window
   results.push(await run("a right-clicked address runs on in the browser", { holdDelay: 1, item: big, picked: [big.url] }, { state: "in_progress", said: "left to the browser: Save as" }));
-  results.push(await run("another address is still taken after a right-click", { holdDelay: 1, item: big, picked: ["https://example.com/other.zip"] }, { state: "cancelled", said: "taken by HyperDownload" }));
+  results.push(await run("another address is still taken after a right-click", { holdDelay: 1, item: big, picked: ["https://example.com/other.zip"] }, { state: "cancelled", said: "taken by MoonGet" }));
   results.push(await run("switched off, nothing is held or noted", { holdDelay: 1, item: big, stored: { enabled: false } }, { state: "in_progress", said: "undefined" }));
   let failed = results.filter((r) => !r).length;
-  // issue 9: a taken file says OK on the badge, one HyperDownload refused says !
+  // issue 9: a taken file says OK on the badge, one MoonGet refused says !
   const badged = BADGES.has("OK") && BADGES.has("!");
   console.log(`${badged ? "ok  " : "FAIL"} the badge says OK for a taken file and ! for a refused one: ${[...BADGES].join(" ")}`);
   if (!badged) failed++;

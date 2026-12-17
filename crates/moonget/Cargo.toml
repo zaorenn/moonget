@@ -1,0 +1,25 @@
+[package]
+name = "moonget"
+description = "MoonGet, the download manager add-on of MoonFiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mg-engine.workspace = true
+mg-torrent.workspace = true
+foolmoon-core = { path = "../foolmoon-core" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+axum = "0.8"
+base64 = "0.23"
+bytes = "1"
+getrandom = "0.3"
+ureq.workspace = true
+windows-registry = "0.6"
+tokio = { version = "1", features = ["full"] }
+
+[build-dependencies]
+embed-resource = "3"

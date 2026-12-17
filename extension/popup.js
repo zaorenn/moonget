@@ -35,10 +35,10 @@ chrome.storage.local.get({ log: [] }).then(({ log }) => {
 chrome.runtime.sendMessage({ ping: true }).then((r) => {
   const el = $("state");
   if (r && r.ok) {
-    el.textContent = `Connected · HyperDownload ${r.version || ""}`.trim();
+    el.textContent = `Connected · MoonGet ${r.version || ""}`.trim();
     el.className = "state ok";
   } else {
-    el.textContent = "Not connected: install HyperDownload in rustyfiles (Settings › Add-ons)";
+    el.textContent = "Not connected: install MoonGet in MoonFiles (Settings › Add-ons)";
     el.className = "state bad";
   }
 });

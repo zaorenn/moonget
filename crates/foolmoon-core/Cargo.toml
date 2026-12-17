@@ -1,0 +1,36 @@
+[package]
+name = "foolmoon-core"
+version = "0.1.0"
+description = "What every FoolMoon app shares: one look, one folder, one way to talk to each other."
+license = "MIT"
+edition = "2021"
+publish = false
+
+# Kept in the launcher's repository and copied, whole, into the other apps (scripts/core.mjs), so it
+# leans on nothing but these two.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# only for looking into zips and 3mf models
+miniz_oxide = { version = "0.8", optional = true, default-features = false, features = ["with-alloc"] }
+
+[features]
+mesh = ["dep:miniz_oxide"]
+
+[[example]]
+name = "draw"
+required-features = ["mesh"]
+
+[dev-dependencies]
+miniz_oxide = "0.8"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem",
+  "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"

@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v0.1.0: builds hyperdownload.exe for x64 and arm64, zips each with the licence, and publishes a GitHub release
-# with the zips and their SHA-256. rustyfiles installs the add-on from these zips, checking the SHA-256 against the list in its own
+# Push a tag like v0.1.0: builds moonget.exe for x64 and arm64, zips each with the licence, and publishes a GitHub release
+# with the zips and their SHA-256. MoonFiles installs the add-on from these zips, checking the SHA-256 against the list in its own
 # repository (addons.json).
 on:
   push:
@@ -29,26 +29,26 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release -p hyperdownload --target ${{ matrix.target }}
+        run: cargo build --release -p moonget --target ${{ matrix.target }}
       - name: Zip
         shell: pwsh
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/hyperdownload.exe, LICENSE, README.md pack
+          Copy-Item target/${{ matrix.target }}/release/moonget.exe, LICENSE, README.md pack
           Copy-Item vendor/librqbit/LICENSE pack/LICENSE-librqbit
-          $zip = "hyperdownload-$v-${{ matrix.arch }}.zip"
+          $zip = "moonget-$v-${{ matrix.arch }}.zip"
           Compress-Archive -Path pack/* -DestinationPath $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip" | Out-File -Encoding ascii "$zip.sha256"
       # The browser extension as it is in the repository (with its key, so that it keeps its id while it is loaded by hand), its
-      # files at the top of the zip: rustyfiles' Settings > Add-ons puts it ready from here (addons.json names it with its SHA-256).
+      # files at the top of the zip: MoonFiles' Settings > Add-ons puts it ready from here (addons.json names it with its SHA-256).
       # Made once, with the x64 build.
       - name: Zip the browser extension
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
-          $zip = "hyperdownload-$v-extension.zip"
+          $zip = "moonget-$v-extension.zip"
           Compress-Archive -Path extension/* -DestinationPath $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip" | Out-File -Encoding ascii "$zip.sha256"
       # The same extension for Firefox (an event page and its gecko id in place of the service worker and the key), loaded by hand from
@@ -59,13 +59,13 @@ jobs:
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
           python tools/pack_extension.py --firefox
-          $zip = "hyperdownload-$v-firefox.zip"
-          Move-Item "dist/hyperdownload-firefox-$v.zip" $zip
+          $zip = "moonget-$v-firefox.zip"
+          Move-Item "dist/moonget-firefox-$v.zip" $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip" | Out-File -Encoding ascii "$zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.arch }}
-          path: hyperdownload-*.zip*
+          path: moonget-*.zip*
 
   release:
     needs: build
@@ -79,4 +79,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "HyperDownload $v" --notes "HyperDownload $v. Installed from rustyfiles' Settings > Add-ons." hyperdownload-*.zip hyperdownload-*.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MoonGet $v" --notes "MoonGet $v. Installed from MoonFiles' Settings > Add-ons." moonget-*.zip moonget-*.zip.sha256

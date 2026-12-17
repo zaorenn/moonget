@@ -1,7 +1,7 @@
 """Packs extension/ for the browsers' stores.
 
-    python tools/pack_extension.py              Chrome Web Store and Edge Add-ons: dist/hyperdownload-extension-<version>.zip
-    python tools/pack_extension.py --firefox    Firefox (addons.mozilla.org, or about:debugging): dist/hyperdownload-firefox-<version>.zip
+    python tools/pack_extension.py              Chrome Web Store and Edge Add-ons: dist/moonget-extension-<version>.zip
+    python tools/pack_extension.py --firefox    Firefox (addons.mozilla.org, or about:debugging): dist/moonget-firefox-<version>.zip
 
 The same code goes into both; only the manifest differs.
 
@@ -40,7 +40,7 @@ def pack(firefox):
         manifest.pop("key", None)
     out_dir = os.path.join(root, "dist")
     os.makedirs(out_dir, exist_ok=True)
-    name = "hyperdownload-firefox-%s.zip" if firefox else "hyperdownload-extension-%s.zip"
+    name = "moonget-firefox-%s.zip" if firefox else "moonget-extension-%s.zip"
     out = os.path.join(out_dir, name % manifest["version"])
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")

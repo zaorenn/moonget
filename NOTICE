@@ -1,0 +1,8 @@
+MoonGet, the download manager of the FoolMoon apps, is made from HyperDownload
+(https://github.com/gelenmedya/hyperdownload, commit a9b7bdf), MIT, Copyright (c) 2026 Özer Güzel (gelenmedya).
+Its licence is kept whole in LICENSE. What changed is in this repository's history from commit a50e108 (the original as it was).
+
+The aria2 wire words of the original ("hd*" fields, "hd." methods) are kept so that MoonFiles and any aria2 client keep speaking to it.
+
+It also carries foolmoon-core (crates/foolmoon-core, MIT, zaorenn), copied whole from the FoolMoon launcher.
+Vendored crates (vendor/librqbit, vendor/librqbit-dualstack-sockets) keep their own licences in their folders.
