@@ -304,6 +304,23 @@ fn write_state(target: &Path, saved: &Saved) {
     }
 }
 
+/// Marks the file sparse, or plain again (which Windows does only when it has no holes left). Where it cannot be, nothing changes.
+#[cfg(windows)]
+pub(crate) fn sparse(f: &File, on: bool) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{FILE_SET_SPARSE_BUFFER, FSCTL_SET_SPARSE};
+    let buf = FILE_SET_SPARSE_BUFFER { SetSparse: on };
+    let mut got = 0u32;
+    // SAFETY: the handle is the open file's; the buffer is a local of the size given, and no output is asked for
+    unsafe {
+        DeviceIoControl(f.as_raw_handle() as _, FSCTL_SET_SPARSE, (&raw const buf).cast(), size_of::<FILE_SET_SPARSE_BUFFER>() as u32, std::ptr::null_mut(), 0, &mut got, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn sparse(_: &File, _: bool) {}
+
 #[cfg(windows)]
 fn write_at(f: &File, mut buf: &[u8], mut at: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt;
@@ -386,7 +403,10 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
         Err(e) => return Phase::Failed(format!("{}: {e}", part_of(&target).display())),
     };
     if let Some(total) = probe.total.filter(|_| probe.ranges) {
-        // (the whole size at once: the pieces are written where they belong)
+        // (the whole size at once: the pieces are written where they belong). Sparse first: NTFS fills a plain file with zeros up
+        // to every write that lands past what was written, so a connection far into the file waited for gigabytes of zeros to be
+        // written (and the disk wrote everything twice). A sparse file has no such fill; it is made plain again when it is done.
+        sparse(&file, true);
         let _ = file.set_len(total);
     }
     let pieces = match (&saved, probe.total) {
@@ -541,6 +561,8 @@ fn rest(shared: &Shared, tries: u32) -> bool {
 /// The finished file gets its name (a free one, if the name was taken meanwhile); the state beside it goes.
 fn finish(shared: &Shared, file: Arc<File>, target: &Path) -> Phase {
     let _ = file.sync_all();
+    // every byte is written: nothing of it is a hole any more, and the file is an ordinary one again
+    sparse(&file, false);
     drop(file);
     // the checksum the caller knows: a file that is not it is not given its name
     if let Some(want) = &shared.req.sha256 {
@@ -637,10 +659,15 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
                 break;
             }
             let room = usize::try_from(end - at).unwrap_or(usize::MAX).min(buf.len());
-            match body.read(&mut buf[..room]) {
-                // the server ended early: the rest is asked for again
-                Ok(0) => break,
-                Ok(n) => {
+            // a socket gives a few KB a read: they are gathered into one write of up to BUF, not one write each
+            let (n, ended, failed) = fill(&mut body, &mut buf[..room], &stopped);
+            if let Some(e) = &failed {
+                shared.book.lock().unwrap().last_error = Some(e.to_string());
+            }
+            match n {
+                // the server ended early (or failed): the rest is asked for again
+                0 => break,
+                n => {
                     if let Err(e) = write_at(file, &buf[..n], at) {
                         let mut b = shared.book.lock().unwrap();
                         b.last_error = Some(e.to_string());
@@ -654,10 +681,9 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
                     // (the end may have moved while writing: count only up to it)
                     p.done += (n as u64).min(p.end.saturating_sub(p.next()));
                     b.fruitless = 0;
-                }
-                Err(e) => {
-                    shared.book.lock().unwrap().last_error = Some(e.to_string());
-                    break;
+                    if ended || failed.is_some() {
+                        break;
+                    }
                 }
             }
         }
@@ -666,6 +692,23 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
     let mut b = shared.book.lock().unwrap();
     b.workers = b.workers.saturating_sub(1);
     shared.changed.notify_all();
+}
+
+/// Reads into `buf` until it is full, the body ends, a read fails or the download is told to stop: (bytes read, ended, the failure).
+fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (usize, bool, Option<std::io::Error>) {
+    let mut n = 0;
+    while n < buf.len() {
+        match body.read(&mut buf[n..]) {
+            Ok(0) => return (n, true, None),
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return (n, false, Some(e)),
+        }
+        if stopped() {
+            break;
+        }
+    }
+    (n, false, None)
 }
 
 /// Bytes a second over the last few seconds.
@@ -737,6 +780,65 @@ impl Meter {
         let (t0, b0) = self.samples[0];
         let secs = now.duration_since(t0).as_secs_f64();
         if secs < 0.2 { 0 } else { (total.saturating_sub(b0) as f64 / secs) as u64 }
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    /// A reader that gives a few bytes a read, as a socket does, and may fail after some.
+    struct Trickle(Vec<u8>, usize, Option<usize>);
+    impl Read for Trickle {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            if self.2.is_some_and(|f| self.1 >= f) {
+                return Err(std::io::Error::other("reset"));
+            }
+            let k = b.len().min(7).min(self.0.len() - self.1);
+            b[..k].copy_from_slice(&self.0[self.1..self.1 + k]);
+            self.1 += k;
+            Ok(k)
+        }
+    }
+
+    #[test]
+    fn small_reads_are_gathered_into_one_write() {
+        let data: Vec<u8> = (0..100u8).collect();
+        let mut buf = [0u8; 64];
+        let (n, ended, e) = fill(&mut Trickle(data.clone(), 0, None), &mut buf, &|| false);
+        assert_eq!((n, ended, e.is_none()), (64, false, true), "filled, not after the first 7 bytes");
+        assert_eq!(&buf[..], &data[..64]);
+        let (n, ended, _) = fill(&mut Trickle(data[..20].to_vec(), 0, None), &mut buf, &|| false);
+        assert_eq!((n, ended), (20, true), "a body that ends gives what it had");
+        // a failure keeps the bytes that came before it: they are written, the rest is asked for again
+        let (n, _, e) = fill(&mut Trickle(data.clone(), 0, Some(21)), &mut buf, &|| false);
+        assert_eq!(n, 21);
+        assert!(e.is_some());
+        // told to stop, it stops after the read it is in
+        let (n, _, _) = fill(&mut Trickle(data, 0, None), &mut buf, &|| true);
+        assert_eq!(n, 7);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_file_is_sparse_while_it_downloads_and_plain_when_done() {
+        use std::os::windows::fs::MetadataExt;
+        const SPARSE: u32 = 0x200;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.part");
+        let f = OpenOptions::new().create(true).write(true).open(&p).unwrap();
+        sparse(&f, true);
+        f.set_len(512 << 20).unwrap();
+        assert_ne!(std::fs::metadata(&p).unwrap().file_attributes() & SPARSE, 0);
+        // a write at the far end does not make Windows write the 512 MB before it
+        write_at(&f, &[7u8; 4096], (512 << 20) - 4096).unwrap();
+        assert!(dir.path().metadata().is_ok());
+        // done: every byte written, plain again
+        for at in (0..(512u64 << 20) - 4096).step_by(1 << 20) {
+            write_at(&f, &[1u8; 1 << 20], at).unwrap();
+        }
+        sparse(&f, false);
+        assert_eq!(std::fs::metadata(&p).unwrap().file_attributes() & SPARSE, 0);
     }
 }
 
