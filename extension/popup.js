@@ -1,0 +1,44 @@
+const DEFAULTS = { enabled: true, minMb: 1, excluded: [] };
+const $ = (id) => document.getElementById(id);
+
+chrome.storage.sync.get(DEFAULTS).then((s) => {
+  $("enabled").checked = s.enabled;
+  $("minMb").value = s.minMb;
+  $("excluded").value = s.excluded.join("\n");
+});
+
+$("enabled").addEventListener("change", (e) => chrome.storage.sync.set({ enabled: e.target.checked }));
+$("minMb").addEventListener("change", (e) => chrome.storage.sync.set({ minMb: Math.max(0, Number(e.target.value) || 0) }));
+$("excluded").addEventListener("change", (e) =>
+  chrome.storage.sync.set({ excluded: e.target.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) })
+);
+
+// The last decisions (background.js keeps them): what was taken, and which rule left a download to the browser.
+chrome.storage.local.get({ log: [] }).then(({ log }) => {
+  const box = $("log");
+  if (!log.length) {
+    box.textContent = "Nothing yet.";
+    return;
+  }
+  for (const e of log) {
+    const row = document.createElement("div");
+    if (String(e.what).startsWith("taken")) row.className = "taken";
+    row.title = `${e.name}\n${e.site}\n${e.what}\n${new Date(e.at).toLocaleString()}`;
+    row.append(`${e.name} `);
+    const what = document.createElement("span");
+    what.textContent = e.what;
+    row.append(what);
+    box.append(row);
+  }
+});
+
+chrome.runtime.sendMessage({ ping: true }).then((r) => {
+  const el = $("state");
+  if (r && r.ok) {
+    el.textContent = `Connected · HyperDownload ${r.version || ""}`.trim();
+    el.className = "state ok";
+  } else {
+    el.textContent = "Not connected: install HyperDownload in rustyfiles (Settings › Add-ons)";
+    el.className = "state bad";
+  }
+});

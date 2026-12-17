@@ -1,0 +1,5 @@
+/target
+*.pdb
+/.claude/
+/notes/
+/dist/

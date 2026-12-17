@@ -1,0 +1,319 @@
+// HyperDownload's browser extension: a download the browser starts is handed to HyperDownload (the download manager of
+// rustyfiles) through native messaging, with what the server may need to give it (the page it came from, the site's cookies, the
+// browser's user agent, and the address the browser's own download had reached after redirects).
+//
+// THE BROWSER'S DOWNLOAD IS HELD, NOT CANCELLED, WHILE IT IS DECIDED. It is paused the moment it exists (`onCreated`), and the
+// decision waits for `onDeterminingFilename`, where its real name and size are known and before the browser asks "Save as". Taken by
+// HyperDownload, it is cancelled and leaves the browser's list; left to the browser, it is resumed where it was. So a download is
+// never asked for twice by the browser (a one-time link stays good), a small file cannot slip through by finishing first, and the
+// "Save as" window does not come up behind HyperDownload. (The way Chromium allows it; learnt from how other download managers'
+// extensions do it, written here anew.)
+//
+// Firefox runs the same code (tools/pack_extension.py --firefox makes its package). It has no onDeterminingFilename, so there the
+// download is decided right after it is created, still held meanwhile; a file that finished before it could be held stays with
+// the browser.
+//
+// A right-click on a link, an image, a video or an audio file offers "Download with HyperDownload": the same hand-over as above, for
+// an address the person picked by hand (the page it was on is its referrer, and the site's cookies go with it).
+//
+// The browser keeps the download when:
+//   - the extension is switched off (its popup), or the site is in the list left to the browser,
+//   - the link was clicked with Alt held (alt.js tells this script),
+//   - the person right-clicked this very address and the download follows: "Save image as...", "Save link as..." and the like
+//     (issue 12: the browser asks "Save as" for them, and a download taken here never gets that window),
+//   - the file is known to be smaller than the size set in the popup,
+//   - it is not http or https (blob:, data:, a file made by the page itself), or this extension started it,
+//   - it answered a form that was posted (the server wants that form again, which HyperDownload cannot send),
+//   - HyperDownload cannot be reached.
+
+const HOST = "com.gelenmedya.hyperdownload";
+const DEFAULTS = { enabled: true, minMb: 1, excluded: [] };
+
+let altUntil = 0;
+// addresses that answered a form post a moment ago (the downloads they bring stay with the browser)
+const posted = new Map();
+const POSTED_MS = 120000;
+
+// How each download was decided, by its id. A download is held in onCreated and decided in onDeterminingFilename, and the two do
+// not come in a fixed order: when the hold landed AFTER the download had been given back to the browser, it stayed paused for
+// good, with nothing left to resume it (issue 1: a download that "just freezes").
+const settled = new Map();
+function settle(id, how) {
+  settled.set(id, how);
+  if (settled.size > 200) settled.delete(settled.keys().next().value);
+}
+
+// The last decisions, for the popup: whether a download was taken, or which rule left it to the browser (issue 1: "HyperDownload
+// catches nothing", and no way to see why short of opening the service worker's console). Kept on this computer only.
+const LOG_MAX = 20;
+async function note(item, what) {
+  try {
+    const { log } = await chrome.storage.local.get({ log: [] });
+    const site = hostOf(item.finalUrl || item.url);
+    const name = (item.filename || "").split(/[\\/]/).pop() || site || "download";
+    log.unshift({ at: Date.now(), name, site, what });
+    await chrome.storage.local.set({ log: log.slice(0, LOG_MAX) });
+  } catch {}
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg && msg.alt) altUntil = Date.now() + 3000;
+  if (msg && msg.picked) rememberPicked(msg.picked);
+  if (msg && msg.unpicked) rememberPicked([]);
+  if (msg && msg.ping) {
+    send({ type: "ping" }).then(reply);
+    return true;
+  }
+  return false;
+});
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (d) => {
+    if (d.method !== "POST") return;
+    posted.set(d.url.split("#")[0], Date.now());
+    if (posted.size > 64) posted.delete(posted.keys().next().value);
+  },
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }
+);
+
+// Issue 12: "Save image as..." / "Save link as..." made the browser ask "Save as", and with this extension on, no window came: the
+// download was taken here (a picture of unknown size, or over the size set in the popup) and went to HyperDownload's folder.
+// Chromium tells an extension nothing about it: the download's "ask where to save" flag (its target disposition) is not in the
+// chrome.downloads API, and answering onDeterminingFilename with no suggestion leaves that flag alone (checked in
+// download_target_determiner.cc: the prompt reason comes from the disposition before the extensions are asked, and an empty
+// suggestion changes neither it nor the conflict action). So the best signal is the person's own right-click: alt.js sends the
+// addresses under the pointer when the menu opens, and a download of one of them within a couple of minutes is left to the
+// browser. The cost: choosing "Download with HyperDownload" never reaches here (no browser download), but a link right-clicked
+// and then opened by another way within that time is also left to the browser; alt.js drops the note at the next left click.
+// Kept in storage.session, as the worker may sleep while the menu is open.
+const PICKED_MS = 120000;
+let pickedMem = { urls: [], at: 0 };
+async function rememberPicked(urls) {
+  pickedMem = { urls: urls.filter((u) => typeof u === "string").slice(0, 4), at: Date.now() };
+  try {
+    if (chrome.storage.session) await chrome.storage.session.set({ picked: pickedMem });
+  } catch {}
+}
+async function wasPicked(...urls) {
+  let p = pickedMem;
+  try {
+    if (chrome.storage.session) p = (await chrome.storage.session.get({ picked: p })).picked || p;
+  } catch {}
+  if (!p.urls.length || Date.now() - p.at > PICKED_MS) return false;
+  const hit = urls.some((u) => u && p.urls.includes(u.split("#")[0]));
+  // one right-click, one download
+  if (hit) rememberPicked([]);
+  return hit;
+}
+
+function wasPosted(...urls) {
+  return urls.some((u) => {
+    const at = u && posted.get(u.split("#")[0]);
+    return !!at && Date.now() - at < POSTED_MS;
+  });
+}
+
+async function settings() {
+  return Object.assign({}, DEFAULTS, await chrome.storage.sync.get(DEFAULTS));
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function excludedHost(host, list) {
+  return list.some((s) => {
+    const d = String(s).trim().toLowerCase().replace(/^\*\./, "");
+    return d && (host === d || host.endsWith("." + d));
+  });
+}
+
+// The site's cookies for the address, from the store of the window the download belongs to (a private window's own). Chrome names
+// the stores "0" (the normal windows) and "1", "2"... (private ones); Firefox "firefox-default", "firefox-private" and
+// "firefox-container-N". A menu click in Firefox knows its tab's store, which covers containers too.
+const DEFAULT_STORES = ["0", "firefox-default"];
+function isPrivateStore(id) {
+  return id === "firefox-private" || !(DEFAULT_STORES.includes(id) || String(id).startsWith("firefox-container"));
+}
+
+async function cookieHeader(url, incognito, storeId) {
+  try {
+    let id = storeId;
+    if (!id) {
+      const stores = await chrome.cookies.getAllCookieStores();
+      const wanted = (s) => (incognito ? isPrivateStore(s.id) : DEFAULT_STORES.includes(s.id));
+      const store = stores.find((s) => s.tabIds.length && wanted(s)) || stores.find(wanted);
+      id = store && store.id;
+    }
+    const all = await chrome.cookies.getAll(id ? { url, storeId: id } : { url });
+    return all.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch {
+    return "";
+  }
+}
+
+function send(msg) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage(HOST, msg, (reply) => {
+        if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+        else resolve(reply || { ok: false, error: "no answer" });
+      });
+    } catch (e) {
+      resolve({ ok: false, error: String(e) });
+    }
+  });
+}
+
+function eligible(item, s) {
+  const url = item.finalUrl || item.url;
+  return s.enabled && /^https?:/i.test(url) && item.byExtensionId !== chrome.runtime.id;
+}
+
+// Firefox has no onDeterminingFilename: the download is decided right after it is created, with it held meanwhile.
+const HAS_DETERMINING = !!chrome.downloads.onDeterminingFilename;
+
+// held the moment it exists
+chrome.downloads.onCreated.addListener(async (item) => {
+  if (!eligible(item, await settings())) return;
+  try {
+    await chrome.downloads.pause(item.id);
+  } catch {
+    // finished already, or not pausable: the decision below handles it
+  }
+  // decided for the browser while the hold was on its way: the hold just made is taken off again
+  if (settled.get(item.id) === "browser") {
+    try {
+      await chrome.downloads.resume(item.id);
+    } catch {}
+  }
+  if (HAS_DETERMINING) return;
+  try {
+    const [now] = await chrome.downloads.search({ id: item.id });
+    // a small file can be finished before it was held: it stays with the browser
+    if (now && now.state === "complete") return;
+    await decide(Object.assign({}, item, now));
+  } catch (e) {
+    console.debug(`HyperDownload: ${e}`);
+  }
+});
+
+async function decide(item) {
+  const giveBack = async (why) => {
+    console.debug(`HyperDownload: left to the browser (${why}): ${item.url}`);
+    settle(item.id, "browser");
+    // (a download that was never ours to take, as with the extension switched off, is not worth a line)
+    if (why !== "not taken") note(item, `left to the browser: ${why}`);
+    try {
+      await chrome.downloads.resume(item.id);
+    } catch {}
+  };
+  const s = await settings();
+  const url = item.url;
+  const finalUrl = item.finalUrl || item.url;
+  if (!eligible(item, s)) return giveBack("not taken");
+  if (Date.now() < altUntil) {
+    altUntil = 0;
+    return giveBack("Alt was held");
+  }
+  if (await wasPicked(url, finalUrl)) return giveBack("Save as picked");
+  if (excludedHost(hostOf(url), s.excluded) || excludedHost(hostOf(finalUrl), s.excluded)) return giveBack("site left to the browser");
+  if (wasPosted(url, finalUrl)) return giveBack("it answered a form");
+  const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize;
+  if (size > 0 && size < s.minMb * 1024 * 1024) return giveBack("small file");
+
+  const name = (item.filename || "").split(/[\\/]/).pop();
+  const reply = await send({
+    type: "add",
+    url,
+    finalUrl: finalUrl !== url ? finalUrl : undefined,
+    name: name || undefined,
+    referer: item.referrer || undefined,
+    cookie: (await cookieHeader(url, item.incognito)) || undefined,
+    userAgent: navigator.userAgent,
+    size: size > 0 ? size : undefined,
+  });
+  // (issue 9: "no feedback of any kind that the download actually started": the toolbar button's badge says it, as it does for
+  // the right-click entry; a failure of HyperDownload's own shows too, the download then going on in the browser)
+  if (!reply.ok) {
+    badge(-1, "!", "#c42b1c");
+    return giveBack(`HyperDownload: ${reply.error}`);
+  }
+  settle(item.id, "taken");
+  note(item, "taken by HyperDownload");
+  badge(-1, "OK", "#1a7f37");
+  // HyperDownload has it: the browser's own copy goes
+  try {
+    await chrome.downloads.cancel(item.id);
+    await chrome.downloads.erase({ id: item.id });
+  } catch {}
+}
+
+// the decision, before the browser settles the file's place ("Save as" waits for it: returning true holds it)
+if (HAS_DETERMINING)
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    decide(item)
+      .catch((e) => console.debug(`HyperDownload: ${e}`))
+      .finally(() => {
+        try {
+          suggest();
+        } catch {}
+      });
+    return true;
+  });
+
+// ---- the right-click menu: "Download with HyperDownload" on links, images, video and audio
+
+const MENU_ID = "hyperdownload-download";
+
+function createMenu() {
+  try {
+    chrome.contextMenus.removeAll(() => {
+      void chrome.runtime.lastError;
+      chrome.contextMenus.create({ id: MENU_ID, title: "Download with HyperDownload", contexts: ["link", "image", "video", "audio"] }, () => void chrome.runtime.lastError);
+    });
+  } catch (e) {
+    console.debug(`HyperDownload: no menu: ${e}`);
+  }
+}
+chrome.runtime.onInstalled.addListener(createMenu);
+chrome.runtime.onStartup.addListener(createMenu);
+
+// What the menu was opened on: a link wins (a picture that is a link goes by its link, as "Save link as" does); otherwise the
+// picture, video or audio file itself.
+function menuTarget(info) {
+  const url = info.linkUrl || info.srcUrl || "";
+  return /^(https?:|magnet:)/i.test(url) ? url : "";
+}
+
+// The little badge on the toolbar button says how it went (no notification permission is needed for that).
+function badge(tabId, text, color) {
+  try {
+    chrome.action.setBadgeBackgroundColor({ color });
+    chrome.action.setBadgeText({ text, ...(tabId >= 0 ? { tabId } : {}) });
+    setTimeout(() => chrome.action.setBadgeText({ text: "", ...(tabId >= 0 ? { tabId } : {}) }), 3000);
+  } catch {}
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== MENU_ID) return;
+  const tabId = tab && tab.id >= 0 ? tab.id : -1;
+  const url = menuTarget(info);
+  if (!url) return badge(tabId, "!", "#c42b1c");
+  const referer = info.frameUrl || info.pageUrl || (tab && tab.url) || "";
+  const web = /^https?:/i.test(url);
+  const reply = await send({
+    type: "add",
+    url,
+    referer: web && /^https?:/i.test(referer) ? referer : undefined,
+    cookie: web ? (await cookieHeader(url, !!(tab && tab.incognito), tab && tab.cookieStoreId)) || undefined : undefined,
+    userAgent: navigator.userAgent,
+  });
+  if (!reply.ok) console.debug(`HyperDownload: ${reply.error}`);
+  note({ url }, reply.ok ? "taken by HyperDownload (from the menu)" : `not taken from the menu: ${reply.error}`);
+  badge(tabId, reply.ok ? "OK" : "!", reply.ok ? "#1a7f37" : "#c42b1c");
+});
