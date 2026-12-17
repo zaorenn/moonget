@@ -83,6 +83,14 @@ fn reads_what_older_launchers_wrote() {
 }
 
 #[test]
+fn a_bare_choice_of_a_material_only_the_new_launcher_has_is_that_material() {
+    // crystal came after the old choice was retired: named alone, without a finish, it is still crystal, not the old default
+    let t = Theme::parse(br#"{"choice":{"material":"crystal"}}"#).unwrap();
+    assert_eq!(t.choice.material, Material::Crystal);
+    assert!(t.choice.resolve().tokens.light);
+}
+
+#[test]
 fn what_is_saved_reads_back_and_older_apps_understand_it() {
     let d = std::env::temp_dir().join(format!("foolmoon-looks-{}", std::process::id()));
     std::env::set_var("FOOLMOON_SHARED", &d);

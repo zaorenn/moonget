@@ -466,7 +466,8 @@ impl Choice {
         let words = v.get("ink").and_then(Value::as_object).or(colors);
         let ink = ["t", "t2", "t3", "ok", "bad"].into_iter().filter_map(|k| Some((k.to_owned(), Color::parse(words?.get(k)?.as_str()?)?))).collect();
         let finish = v.get("finish").and_then(Value::as_object).cloned();
-        let new = matches!(s("material"), "moonstone" | "obsidian" | "ceramic" | "titanium") || finish.is_some();
+        // names only the new choice has; crystal came after the old one was retired, so it never meant anything else
+        let new = matches!(s("material"), "moonstone" | "obsidian" | "ceramic" | "titanium" | "crystal") || finish.is_some();
         if new {
             return Choice { base, material: Material::of(s("material")).unwrap_or_default(), stone: Color::parse(s("stone")), accent: color("accent"), finish: finish.unwrap_or_default(), ink };
         }
