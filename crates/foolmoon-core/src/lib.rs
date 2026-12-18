@@ -9,9 +9,11 @@
 //! * `mesh` and `zip` (feature "mesh"): pictures of 3D models, and the list inside an archive.
 //! * [`paint`]: the look painted into plain pixels, for what has to be on the screen at once.
 //! * [`system`]: one window per app, the battery being saved, and what a process really uses.
+//! * [`handoff`]: what each app was last doing, for the notch's "go on with it" (Ay Akışı).
 
 pub mod apps;
 pub mod call;
+pub mod handoff;
 #[cfg(feature = "mesh")]
 pub mod mesh;
 pub mod paint;
