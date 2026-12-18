@@ -9,11 +9,13 @@
 //! * `mesh` and `zip` (feature "mesh"): pictures of 3D models, and the list inside an archive.
 //! * [`paint`]: the look painted into plain pixels, for what has to be on the screen at once.
 //! * [`system`]: one window per app, the battery being saved, and what a process really uses.
+//! * [`shelf`]: the family's one shelf (Evrensel Raf): files, text and links put aside for a moment.
 //! * [`handoff`]: what each app was last doing, for the notch's "go on with it" (Ay Akışı).
 
 pub mod apps;
 pub mod call;
 pub mod handoff;
+pub mod shelf;
 #[cfg(feature = "mesh")]
 pub mod mesh;
 pub mod paint;

@@ -121,6 +121,7 @@ mod tests {
         // (a folder of its own: never the real shared folder)
         let d = std::env::temp_dir().join(format!("fm-handoff-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
+        let _g = crate::shared::tests_env::lock();
         std::env::set_var("FOOLMOON_SHARED", &d);
         tell("test", "Docs", "C:\\Docs", vec!["C:\\Docs".into()]);
         tell("test", "Music", "C:\\Music", vec!["C:\\Music".into()]);

@@ -202,3 +202,12 @@ pub fn watch(names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> 
 pub fn watch(_: &[&str], _: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
     Err(io::ErrorKind::Unsupported.into())
 }
+
+/// Tests that point the shared folder somewhere of their own (`FOOLMOON_SHARED`) take turns: it is one for the whole process.
+#[cfg(test)]
+pub(crate) mod tests_env {
+    pub fn lock() -> std::sync::MutexGuard<'static, ()> {
+        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        L.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
