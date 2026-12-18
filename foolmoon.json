@@ -1,1 +1,1 @@
-{ "id": "moonget", "name": "MoonGet", "dir": "MoonGet", "exe": "moonget.exe", "repo": "https://github.com/zaorenn/moonget", "license": "MIT", "showLicense": false }
+{"id":"moonget","name":"MoonGet","dir":"MoonGet","exe":"moonget.exe","repo":"https://github.com/zaorenn/moonget","license":"MIT","showLicense":false,"afterInstall":"--register"}

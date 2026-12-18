@@ -46,6 +46,8 @@ fn main() {
         Some("serve") => serve(&args[1..]),
         Some("--register") => match register::register() {
             Ok(r) => {
+                // one of the FoolMoon apps from now on, before it has ever served: MoonFiles finds it through apps.json
+                let _ = foolmoon_core::apps::register("moonget", "MoonGet", env!("CARGO_PKG_VERSION"), "");
                 println!("registered for Chrome, Edge, Brave, Chromium and Firefox: {}", r.manifest.display());
                 println!("listed in Open with for .torrent files and in Settings > Default apps");
                 println!("{}", if r.magnet { "handles magnet: links (nothing else did)" } else { "magnet: links are left to the program that handles them now" });
@@ -58,6 +60,11 @@ fn main() {
         Some("--unregister") => {
             register::unregister();
             println!("unregistered");
+        }
+        // the uninstaller's word (the FoolMoon setup kit): take back what --register set, and the line in apps.json
+        Some("--leave") => {
+            register::unregister();
+            let _ = foolmoon_core::apps::forget("moonget");
         }
         Some(_) if !launch::targets(&args).is_empty() => std::process::exit(launch::run(&args, has_console)),
         Some("get") if args.len() >= 2 => {

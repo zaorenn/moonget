@@ -108,20 +108,42 @@ Function ${un}Locked
   ${EndIf}
 FunctionEnd
 
-Function ${un}AskToClose
+; Says "quit" to the app. Each word wakes one listener, and an app may run as several programs (MoonFiles: the Dock, Peek and
+; the main one), so it is said again each time it is asked.
+Function ${un}SayQuit
   System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\FoolMoon.${ID}.quit") p .r0'
   ${If} $0 P<> 0
     System::Call 'kernel32::SetEvent(p r0)'
     System::Call 'kernel32::CloseHandle(p r0)'
   ${EndIf}
-  ; ten seconds, looked at four times a second
+FunctionEnd
+
+Function ${un}AskToClose
+  ; ten seconds, looked at four times a second, asked again each time
   ${For} $R7 1 40
+    Call ${un}SayQuit
     Call ${un}Locked
     ${If} $R9 = 0
       ${Break}
     ${EndIf}
     Sleep 250
   ${Next}
+FunctionEnd
+
+Function ${un}SetAside
+  FindFirst $R6 $R5 "$INSTDIR\*.exe"
+  ${DoWhile} $R5 != ""
+    ${If} $R5 != "uninstall.exe"
+      ClearErrors
+      Delete "$INSTDIR\$R5"
+      ${If} ${Errors}
+        Delete "$INSTDIR\$R5.old"
+        Rename "$INSTDIR\$R5" "$INSTDIR\$R5.old"
+      ${EndIf}
+    ${EndIf}
+    FindNext $R6 $R5
+  ${Loop}
+  FindClose $R6
 FunctionEnd
 
 Function ${un}Closed
@@ -131,6 +153,14 @@ Function ${un}Closed
     Return
   ${EndIf}
   Call ${un}AskToClose
+  ${If} $R9 = 0
+    Return
+  ${EndIf}
+  ; Still running: it would not close, or something keeps it running (MoonFiles' shell guard starts the dock again at once).
+  ; A running program can still be renamed, so the ones in use step aside and the new files take their names; the copies
+  ; that stepped aside go at the next install (SetAside). Updating never needs the app closed by hand.
+  Call ${un}SetAside
+  Call ${un}Locked
   ${If} $R9 = 0
     Return
   ${EndIf}
@@ -228,6 +258,8 @@ FunctionEnd
 Section
   Call Closed
   SetOutPath "$INSTDIR"
+  ; what stepped aside last time (SetAside), once it no longer runs
+  Delete "$INSTDIR\*.exe.old"
   ; what an older version left that this one no longer has
   !insertmacro EACH files AWAY
   Delete "$INSTDIR\uninstall.cmd"
@@ -239,6 +271,18 @@ Section
     Abort
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; a copy that stepped aside still runs: told to close once more, whatever keeps it running starts the new one in its place
+  ${If} ${FileExists} "$INSTDIR\${EXE}.old"
+    ${For} $R7 1 6
+      Call SayQuit
+      Sleep 300
+    ${Next}
+  ${EndIf}
+!ifdef AFTER
+  ; what the app sets up for itself once it is in place (foolmoon.json: afterInstall)
+  nsExec::Exec /TIMEOUT=20000 '"$INSTDIR\${EXE}" ${AFTER}'
+  Pop $1
+!endif
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0

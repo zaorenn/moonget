@@ -155,7 +155,13 @@ pub fn watch(names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> 
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, WaitForSingleObject, INFINITE};
     let dir = dir();
     std::fs::create_dir_all(&dir)?;
-    let files: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+    // a program with a look of its own hears of it as of `theme.json`
+    let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    let mut files: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+    if let Some(own) = names.iter().any(|n| n.as_str() == crate::theme::Theme::FILE).then(crate::theme::own_file).flatten() {
+        files.push(dir.join(own));
+        names.push(crate::theme::Theme::FILE.to_string());
+    }
     let stamp = |p: &PathBuf| std::fs::metadata(p).ok().map(|m| (m.modified().ok(), m.len()));
     let mut seen: Vec<_> = files.iter().map(stamp).collect();
     let w = crate::system::wide(&dir.to_string_lossy());
@@ -164,7 +170,6 @@ pub fn watch(names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> 
         return Err(io::Error::last_os_error());
     }
     let both = (Event(stop), Event(find));
-    let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     std::thread::Builder::new().name("foolmoon-shared".into()).stack_size(256 * 1024).spawn(move || {
         let both = both;
         let hs = [both.0 .0, both.1 .0];

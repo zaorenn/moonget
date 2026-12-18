@@ -522,9 +522,28 @@ impl Default for Theme {
 impl Theme {
     pub const FILE: &'static str = "theme.json";
 
-    /// What the launcher last wrote; `None` when it was never here.
+    /// This program's look: its own when one was chosen for it alone (`theme.<app>.json`), else the one every app shares.
     pub fn load() -> Option<Theme> {
+        own_file().and_then(|f| std::fs::read(shared::path(&f)).ok()).and_then(|b| Theme::parse(&b)).or_else(Theme::load_shared)
+    }
+    /// The look every app shares, whatever this program chose for itself.
+    pub fn load_shared() -> Option<Theme> {
         Theme::parse(&std::fs::read(shared::path(Theme::FILE)).ok()?)
+    }
+    /// The look chosen for one app alone, if any.
+    pub fn load_for(app: &str) -> Option<Theme> {
+        Theme::parse(&std::fs::read(shared::path(&file_for(app))).ok()?)
+    }
+    /// Gives one app a look of its own; the others keep the shared one.
+    pub fn save_for(&self, app: &str) -> std::io::Result<()> {
+        self.save_to(&shared::path(&file_for(app)))
+    }
+    /// The app goes back to the shared look.
+    pub fn forget_for(app: &str) -> std::io::Result<()> {
+        match std::fs::remove_file(shared::path(&file_for(app))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
     pub fn parse(bytes: &[u8]) -> Option<Theme> {
         Theme::read(&shared::parse(bytes)?)
@@ -533,6 +552,9 @@ impl Theme {
     /// style sheet in the browser), and the same in the words of apps from before Moonstone.
     /// Nothing is written when nothing changed, so no app wakes for nothing.
     pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&shared::path(Theme::FILE))
+    }
+    fn save_to(&self, p: &std::path::Path) -> std::io::Result<()> {
         let (c, x) = (&self.choice, self.choice.resolve());
         let (t, f, r) = (&x.tokens, &x.finish, &x.relief);
         let clear = f.clear > 0.15;
@@ -545,15 +567,14 @@ impl Theme {
             "material": if t.light { "paper" } else if clear { "glass" } else { "matte" },
             "opacity": 1. - f.clear, "blur": clear, "fullGlass": clear, "grain": f.grain > 0.3, "notchRadius": 18., "colors": { "acc": t.accent },
         });
-        let p = shared::path(Theme::FILE);
-        if let Some(Value::Object(mut old)) = shared::read::<Value>(&p) {
+        if let Some(Value::Object(mut old)) = shared::read::<Value>(p) {
             old.remove("updatedAt");
             if Some(&old) == v.as_object() {
                 return Ok(());
             }
         }
         v["updatedAt"] = shared::now_ms().into();
-        shared::write(&p, &serde_json::to_vec_pretty(&v)?)
+        shared::write(p, &serde_json::to_vec_pretty(&v)?)
     }
     pub fn read(v: &Value) -> Option<Theme> {
         v.as_object()?;
@@ -563,5 +584,27 @@ impl Theme {
             font: v.get("font").and_then(Value::as_f64).filter(|f| *f >= 50.).map_or(100., |f| f.clamp(85., 125.)),
             motion: v.get("motion").and_then(Value::as_str).filter(|m| ["full", "reduced", "off"].contains(m)).unwrap_or("full").to_owned(),
         })
+    }
+}
+
+/// Where one app's own look is kept, beside the shared `theme.json`.
+pub fn file_for(app: &str) -> String {
+    format!("theme.{}.json", app.to_ascii_lowercase())
+}
+
+/// This program's own look file, by the name of its program file: `moonfiles.exe` reads `theme.moonfiles.json`, `moonnotes-app.exe`
+/// `theme.moonnotes.json`. Only FoolMoon's own programs have one.
+pub fn own_file() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let id = stem.strip_suffix("-app").unwrap_or(&stem);
+    (id.starts_with("moon") && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| file_for(id))
+}
+
+#[cfg(test)]
+mod own {
+    #[test]
+    fn each_app_has_its_own_file_beside_the_shared_one() {
+        assert_eq!(super::file_for("MoonFiles"), "theme.moonfiles.json");
     }
 }

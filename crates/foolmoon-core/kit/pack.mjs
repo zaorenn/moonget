@@ -47,7 +47,7 @@ const found = [process.env.MAKENSIS, ...(existsSync(tauri) ? readdirSync(tauri).
 if (!found) { console.error('NSIS is needed: winget install NSIS.NSIS, or set MAKENSIS'); process.exit(1); }
 mkdirSync(out, { recursive: true });
 const name = `${app.setup ?? app.name}_${version}_x64-setup.exe`, file = join(out, name);
-const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}) };
+const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}), ...(app.afterInstall ? { AFTER: app.afterInstall } : {}) };
 execFileSync(found, ['/V2', '/WX', '/INPUTCHARSET', 'UTF8', ...Object.entries(def).map(([k, v]) => `/D${k}=${v}`), join(KIT, 'setup.nsi')], { stdio: 'inherit' });
 
 const sha = createHash('sha256').update(readFileSync(file)).digest('hex');
