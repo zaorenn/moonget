@@ -47,7 +47,16 @@ const found = [process.env.MAKENSIS, ...(existsSync(tauri) ? readdirSync(tauri).
 if (!found) { console.error('NSIS is needed: winget install NSIS.NSIS, or set MAKENSIS'); process.exit(1); }
 mkdirSync(out, { recursive: true });
 const name = `${app.setup ?? app.name}_${version}_x64-setup.exe`, file = join(out, name);
-const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}), ...(app.afterInstall ? { AFTER: app.afterInstall } : {}) };
+// foolmoon.json "restart": [["moonfiles.exe", "--background"], …]: each that runs when the install begins is started again at its end
+let restart = null;
+if (Array.isArray(app.restart) && app.restart.length) {
+  restart = join(out, `.${app.id}-restart.nsh`);
+  const look = app.restart.map(([exe], i) => `  StrCpy $R4 "$INSTDIR\\${exe}"\n  Call Running\n  StrCpy $Restart${i} $R9`).join('\n');
+  const run = app.restart.map(([exe, args = ''], i) => `  \${If} $Restart${i} = 1\n    Exec '"$INSTDIR\\${exe}" ${args}'\n  \${EndIf}`).join('\n');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(restart, `${app.restart.map((_, i) => `Var Restart${i}`).join('\n')}\n!macro RESTART_LOOK\n${look}\n!macroend\n!macro RESTART_DO\n${run}\n!macroend\n`);
+}
+const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}), ...(app.afterInstall ? { AFTER: app.afterInstall } : {}), ...(restart ? { RESTART: restart } : {}) };
 execFileSync(found, ['/V2', '/WX', '/INPUTCHARSET', 'UTF8', ...Object.entries(def).map(([k, v]) => `/D${k}=${v}`), join(KIT, 'setup.nsi')], { stdio: 'inherit' });
 
 const sha = createHash('sha256').update(readFileSync(file)).digest('hex');

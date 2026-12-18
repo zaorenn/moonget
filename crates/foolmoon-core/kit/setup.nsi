@@ -239,6 +239,33 @@ FunctionEnd
 !macroend
 
 !insertmacro LOCKED ""
+
+!ifdef RESTART
+; Leaves 1 in $R9 when the program $R4 runs (it cannot be written then)
+Function Running
+  StrCpy $R9 0
+  ${If} ${FileExists} "$R4"
+    ClearErrors
+    FileOpen $R8 "$R4" a
+    ${If} ${Errors}
+      StrCpy $R9 1
+    ${Else}
+      FileClose $R8
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+!endif
+
+; What ran before the update starts again after it (foolmoon.json: restart), so an update does not leave the user without the
+; app's background parts (MoonFiles' dock and Peek): the install closed them and nothing else would bring them back.
+!ifdef RESTART
+  !include "${RESTART}"
+!else
+  !macro RESTART_LOOK
+  !macroend
+  !macro RESTART_DO
+  !macroend
+!endif
 !insertmacro LOCKED "un."
 
 Function .onInit
@@ -256,6 +283,7 @@ Function un.onInit
 FunctionEnd
 
 Section
+  !insertmacro RESTART_LOOK
   Call Closed
   SetOutPath "$INSTDIR"
   ; what stepped aside last time (SetAside), once it no longer runs
@@ -283,6 +311,7 @@ Section
   nsExec::Exec /TIMEOUT=20000 '"$INSTDIR\${EXE}" ${AFTER}'
   Pop $1
 !endif
+  !insertmacro RESTART_DO
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
