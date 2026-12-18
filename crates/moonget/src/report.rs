@@ -58,6 +58,8 @@ pub struct Reporter {
     complete: Option<HashSet<String>>,
     finished: Option<Finished>,
     last: Option<(usize, u64, Option<String>)>,
+    /// The ones that finished at this look: (name, where it is), for the family's list of what was done (foolmoon_core::recent).
+    pub just: Vec<(String, String)>,
 }
 
 impl Reporter {
@@ -65,6 +67,7 @@ impl Reporter {
     pub fn look(&mut self, list: &[Value], now_ms: u64) -> (Summary, bool) {
         let mut s = Summary { at: now_ms, ..Summary::default() };
         let mut complete = HashSet::new();
+        self.just.clear();
         for v in list {
             let gid = v.get("gid").and_then(|g| g.as_str()).unwrap_or_default().to_string();
             match v.get("status").and_then(|x| x.as_str()).unwrap_or_default() {
@@ -78,6 +81,8 @@ impl Reporter {
                     if self.complete.as_ref().is_some_and(|c| !c.contains(&gid)) {
                         let name = name_of(v);
                         if !name.is_empty() {
+                            let at = v.pointer("/files/0/path").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                            self.just.push((name.clone(), at));
                             self.finished = Some(Finished { name, at: now_ms });
                         }
                     }
@@ -134,6 +139,7 @@ mod tests {
         assert!(changed);
         assert_eq!(s.active, 0);
         assert_eq!(s.finished, Some(Finished { name: "a.zip".into(), at: 2 }));
+        assert_eq!(r.just.iter().map(|j| j.0.as_str()).collect::<Vec<_>>(), ["a.zip"], "told once, at the look it finished");
         let (s, changed) = r.look(&[complete("old"), complete("a")], 3);
         assert!(!changed);
         assert_eq!(s.finished.unwrap().at, 2, "kept, not said again");

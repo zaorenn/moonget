@@ -17,6 +17,7 @@ pub mod apps;
 pub mod call;
 pub mod focus;
 pub mod handoff;
+pub mod recent;
 pub mod shelf;
 #[cfg(feature = "mesh")]
 pub mod mesh;

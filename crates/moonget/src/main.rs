@@ -132,6 +132,10 @@ fn serve(args: &[String]) {
             let mut said = std::time::Instant::now();
             loop {
                 let (s, changed) = r.look(&rpc::all(&teller), foolmoon_core::shared::now_ms());
+                for (name, at) in &r.just {
+                    let open = if std::path::Path::new(at).exists() { vec![at.clone()] } else { Vec::new() };
+                    foolmoon_core::recent::note("moonget", "download", name, at, open);
+                }
                 if changed || (s.active > 0 && said.elapsed() >= Duration::from_secs(5)) {
                     report::say(&s);
                     said = std::time::Instant::now();
