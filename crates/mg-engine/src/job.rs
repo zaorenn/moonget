@@ -446,6 +446,7 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
             match body.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
+                    crate::pace::take(n);
                     if let Err(e) = write_at(&file, &buf[..n], at) {
                         return Phase::Failed(e.to_string());
                     }
@@ -700,7 +701,10 @@ fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (u
     while n < buf.len() {
         match body.read(&mut buf[n..]) {
             Ok(0) => return (n, true, None),
-            Ok(k) => n += k,
+            Ok(k) => {
+                crate::pace::take(k);
+                n += k;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return (n, false, Some(e)),
         }

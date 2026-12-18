@@ -140,6 +140,12 @@ fn serve(args: &[String]) {
             }
         });
 
+        // Akıllı Odak: a focus session in the launcher slows the downloads down (foolmoon_core::focus), the line is the work's
+        match foolmoon_core::focus::follow(|m| mg_engine::pace::set_limit(m.map(|m| m.pace()).unwrap_or(0))) {
+            Ok(w) => std::mem::forget(w), // for as long as MoonGet runs
+            Err(e) => eprintln!("focus sessions are not followed: {e}"),
+        }
+
         // the list on the disk follows the downloads while they run
         let saver = hub.clone();
         tokio::spawn(async move {

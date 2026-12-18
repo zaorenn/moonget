@@ -7,6 +7,7 @@
 
 pub mod check;
 pub mod names;
+pub mod pace;
 pub mod pieces;
 mod job;
 mod net;
