@@ -17,6 +17,7 @@ mod host;
 mod hub;
 mod launch;
 mod register;
+mod report;
 mod rpc;
 
 use std::path::PathBuf;
@@ -124,6 +125,21 @@ fn serve(args: &[String]) {
         // finished torrents keep seeding until their ratio or time limit
         hub.seeding.spawn();
 
+        // the family sees the downloads (the notch's ring): looked at twice a second while one runs, every 2 s otherwise
+        let teller = hub.clone();
+        tokio::spawn(async move {
+            let mut r = report::Reporter::default();
+            let mut said = std::time::Instant::now();
+            loop {
+                let (s, changed) = r.look(&rpc::all(&teller), foolmoon_core::shared::now_ms());
+                if changed || (s.active > 0 && said.elapsed() >= Duration::from_secs(5)) {
+                    report::say(&s);
+                    said = std::time::Instant::now();
+                }
+                tokio::time::sleep(Duration::from_millis(if s.active > 0 { 500 } else { 2000 })).await;
+            }
+        });
+
         // the list on the disk follows the downloads while they run
         let saver = hub.clone();
         tokio::spawn(async move {
@@ -164,6 +180,8 @@ fn write_rpc_file(data: &std::path::Path, port: u16, token: &str) {
 /// Ends the program cleanly: the lists written, the torrents paused, `rpc.json` removed.
 pub async fn shutdown(hub: &Hub) {
     hub.save();
+    // nothing runs once MoonGet is gone: the ring goes
+    report::say(&report::Summary::default());
     for (_, d, _) in hub.http_jobs() {
         d.pause();
     }

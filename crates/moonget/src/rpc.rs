@@ -322,7 +322,7 @@ fn window(list: Vec<Value>, params: &[Value]) -> Value {
 }
 
 /// Every download, as tellStatus answers.
-fn all(hub: &Hub) -> Vec<Value> {
+pub(crate) fn all(hub: &Hub) -> Vec<Value> {
     let mut out: Vec<Value> = hub.http_jobs().into_iter().map(|(gid, d, dir)| http_status(gid, &d.status(), &d.url(), &dir, d.target())).collect();
     for e in hub.ended() {
         let s = mg_engine::Status { phase: e.phase.clone(), name: e.target.as_ref().and_then(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned()), total: None, done: 0, speed: 0, connections: 0, resumable: false, segments: Vec::new() };
