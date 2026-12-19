@@ -717,13 +717,13 @@ fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (u
 
 /// Bytes a second over the last few seconds.
 /// Connections a download starts with when the caller asked for no count, and the most it grows to.
-const START_CONNECTIONS: usize = 4;
-const MOST_CONNECTIONS: usize = 16;
+const START_CONNECTIONS: usize = 8;
+const MOST_CONNECTIONS: usize = 32;
 /// How long a connection count is given before the speed is compared, and the gain that makes one more worth it.
-const GROW_EVERY: Duration = Duration::from_secs(3);
+const GROW_EVERY: Duration = Duration::from_secs(2);
 const GROW_GAIN: f64 = 1.10;
 /// An added connection gets at least this much of what is left.
-const GROW_LEFT_EACH: u64 = 4 * 1024 * 1024;
+const GROW_LEFT_EACH: u64 = 2 * 1024 * 1024;
 
 /// One more connection while each added one still made the download faster: a server or a line that is the limit gets no more
 /// connections than help (two additions in a row that did not raise the speed by 10% end the growing). Pure, given the times.
@@ -857,23 +857,23 @@ mod grow_tests {
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_secs(s);
         let mut g = Grower::new();
-        assert!(!g.wants_one_more(at(0), 0, 4, 500 * MB), "the first look only starts the clock");
-        assert!(!g.wants_one_more(at(1), 10 * MB, 4, 500 * MB), "too soon");
-        assert!(g.wants_one_more(at(3), 10 * MB, 4, 500 * MB), "a fifth");
-        assert!(g.wants_one_more(at(6), 13 * MB, 5, 500 * MB), "it helped: a sixth");
-        assert!(g.wants_one_more(at(9), 13 * MB, 6, 500 * MB), "one miss is not the end");
-        assert!(!g.wants_one_more(at(12), 13 * MB, 7, 500 * MB), "two misses in a row: the line is the limit");
-        assert!(!g.wants_one_more(at(30), 40 * MB, 7, 500 * MB), "and it stays so");
+        assert!(!g.wants_one_more(at(0), 0, 8, 500 * MB), "the first look only starts the clock");
+        assert!(!g.wants_one_more(at(1), 10 * MB, 8, 500 * MB), "too soon");
+        assert!(g.wants_one_more(at(2), 10 * MB, 8, 500 * MB), "a ninth");
+        assert!(g.wants_one_more(at(4), 13 * MB, 9, 500 * MB), "it helped: a tenth");
+        assert!(g.wants_one_more(at(6), 13 * MB, 10, 500 * MB), "one miss is not the end");
+        assert!(!g.wants_one_more(at(8), 13 * MB, 11, 500 * MB), "two misses in a row: the line is the limit");
+        assert!(!g.wants_one_more(at(20), 40 * MB, 11, 500 * MB), "and it stays so");
     }
 
     #[test]
     fn no_more_than_the_most_nor_for_little_left() {
         let t0 = Instant::now();
         let mut g = Grower::new();
-        g.wants_one_more(t0, 0, 16, 500 * MB);
-        assert!(!g.wants_one_more(t0 + Duration::from_secs(3), 10 * MB, MOST_CONNECTIONS, 500 * MB));
+        g.wants_one_more(t0, 0, MOST_CONNECTIONS, 500 * MB);
+        assert!(!g.wants_one_more(t0 + Duration::from_secs(2), 10 * MB, MOST_CONNECTIONS, 500 * MB));
         let mut g = Grower::new();
-        g.wants_one_more(t0, 0, 4, 10 * MB);
-        assert!(!g.wants_one_more(t0 + Duration::from_secs(3), 10 * MB, 4, 10 * MB), "10 MB left is no work for five");
+        g.wants_one_more(t0, 0, 8, 10 * MB);
+        assert!(!g.wants_one_more(t0 + Duration::from_secs(2), 10 * MB, 8, 10 * MB), "10 MB left is no work for nine");
     }
 }

@@ -6,14 +6,45 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+static USER_LIMIT: AtomicU64 = AtomicU64::new(0);
+static FOCUS_LIMIT: AtomicU64 = AtomicU64::new(0);
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 /// (when it was last filled, what it holds): it holds at most a quarter second's worth, so a burst stays small.
 static BUCKET: Mutex<Option<(Instant, f64)>> = Mutex::new(None);
 
-/// Bytes a second for all downloads together; 0 for none.
-pub fn set_limit(bytes_a_second: u64) {
-    LIMIT.store(bytes_a_second, Ordering::Relaxed);
+fn effective_limit(user: u64, focus: u64) -> u64 {
+    match (user, focus) {
+        (0, f) => f,
+        (u, 0) => u,
+        (u, f) => u.min(f),
+    }
+}
+
+fn recompute() {
+    let eff = effective_limit(USER_LIMIT.load(Ordering::Relaxed), FOCUS_LIMIT.load(Ordering::Relaxed));
+    LIMIT.store(eff, Ordering::Relaxed);
     *BUCKET.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// User-configured limit in bytes a second for all downloads together; 0 for none.
+pub fn set_limit(bytes_a_second: u64) {
+    USER_LIMIT.store(bytes_a_second, Ordering::Relaxed);
+    recompute();
+}
+
+/// Focus-session limit in bytes a second; 0 when no focus session slows downloads down.
+/// Combined with the user limit via `min_nonzero`, so ending Focus never wipes the user's cap.
+pub fn set_focus_limit(bytes_a_second: u64) {
+    FOCUS_LIMIT.store(bytes_a_second, Ordering::Relaxed);
+    recompute();
+}
+
+pub fn user_limit() -> u64 {
+    USER_LIMIT.load(Ordering::Relaxed)
+}
+
+pub fn focus_limit() -> u64 {
+    FOCUS_LIMIT.load(Ordering::Relaxed)
 }
 
 pub fn limit() -> u64 {
@@ -81,5 +112,25 @@ mod tests {
         }
         let rate = sent as f64 / t.duration_since(start).as_secs_f64();
         assert!((rate / (256u64 << 10) as f64 - 1.0).abs() < 0.05, "{rate}");
+    }
+
+    #[test]
+    fn focus_limit_never_overwrites_user_limit() {
+        assert_eq!(effective_limit(0, 0), 0);
+        assert_eq!(effective_limit(0, 512), 512);
+        assert_eq!(effective_limit(1024, 0), 1024);
+        assert_eq!(effective_limit(1024, 512), 512);
+        assert_eq!(effective_limit(256, 512), 256);
+
+        set_limit(1000);
+        assert_eq!(limit(), 1000);
+        set_focus_limit(400);
+        assert_eq!(limit(), 400);
+        set_focus_limit(2000);
+        assert_eq!(limit(), 1000);
+        set_focus_limit(0);
+        assert_eq!(limit(), 1000);
+        set_limit(0);
+        assert_eq!(limit(), 0);
     }
 }

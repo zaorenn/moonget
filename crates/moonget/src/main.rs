@@ -144,8 +144,8 @@ fn serve(args: &[String]) {
             }
         });
 
-        // Akıllı Odak: a focus session in the launcher slows the downloads down (foolmoon_core::focus), the line is the work's
-        match foolmoon_core::focus::follow(|m| mg_engine::pace::set_limit(m.map(|m| m.pace()).unwrap_or(0))) {
+        // Akıllı Odak: a focus session in the launcher slows the downloads down (foolmoon_core::focus), without overwriting the user's own limit
+        match foolmoon_core::focus::follow(|m| mg_engine::pace::set_focus_limit(m.map(|m| m.pace()).unwrap_or(0))) {
             Ok(w) => std::mem::forget(w), // for as long as MoonGet runs
             Err(e) => eprintln!("focus sessions are not followed: {e}"),
         }

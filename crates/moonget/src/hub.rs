@@ -105,7 +105,12 @@ impl Hub {
             top = top.max(l.gid);
             let resumable = l.target.as_deref().map(state_of).filter(|s| s.exists());
             match (l.status.as_str(), resumable) {
-                ("paused" | "active", Some(state)) => {
+                ("active", Some(state)) => {
+                    if let Ok(d) = Download::continue_from(&state, Request { dir: l.dir.clone(), ..Default::default() }) {
+                        self.http.lock().unwrap().push(HttpJob { gid: l.gid, download: d, dir: l.dir });
+                    }
+                }
+                ("paused", Some(state)) => {
                     if let Ok(d) = Download::paused_from(&state, Request { dir: l.dir.clone(), ..Default::default() }) {
                         self.http.lock().unwrap().push(HttpJob { gid: l.gid, download: d, dir: l.dir });
                     }
@@ -133,7 +138,8 @@ impl Hub {
                 Phase::Done(_) => ("complete", None),
                 Phase::Failed(e) => ("error", Some(e.clone())),
                 Phase::Cancelled => ("removed", None),
-                _ => ("paused", None),
+                Phase::Starting | Phase::Running => ("active", None),
+                Phase::Paused => ("paused", None),
             };
             list.push(Listed { gid: j.gid, url: j.download.url(), dir: j.dir.clone(), target: j.download.target(), status: status.into(), error });
         }
