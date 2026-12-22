@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag like v0.1.0: builds moonget.exe for x64 and arm64, zips each with the licence, and publishes a GitHub release
 # with the zips and their SHA-256. MoonFiles installs the add-on from these zips, checking the SHA-256 against the list in its own
-# repository (addons.json). The installer comes along, with the signature the launcher asks for before it installs anything (made with the
-# secret UPDATE_SIGNING_KEY; without it a tag stops). Started by hand it only builds, unsigned.
+# repository (addons.json). Started by hand it makes the installer instead, unsigned, for looking at. The one of the
+# release is built from the tag and signed in zaorenn/foolmoon-launcher (.github/workflows/family.yml), the only place the release key is.
 on:
   push:
     tags: ["v*"]
@@ -72,6 +72,7 @@ jobs:
           path: moonget-*.zip*
 
   installer:
+    if: github.ref_type != 'tag'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,11 +81,6 @@ jobs:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-
-      - name: The tag is the version
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: test "v$(grep -m1 '^version' Cargo.toml | sed 's/[^"]*"\([^"]*\)".*/\1/')" = "$GITHUB_REF_NAME"
 
       - name: Build
         run: cargo build --release -p moonget
@@ -102,8 +98,6 @@ jobs:
         run: if (-not (Test-Path 'C:/Program Files (x86)/NSIS/makensis.exe')) { winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements }
 
       - name: Installer
-        env:
-          UPDATE_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.UPDATE_SIGNING_KEY || '' }}
         shell: bash
         run: node crates/foolmoon-core/kit/pack.mjs dist/app dist/out --version "$(grep -m1 '^version' Cargo.toml | sed 's/[^"]*"\([^"]*\)".*/\1/')"
 
@@ -115,7 +109,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, installer]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -126,4 +120,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MoonGet $v" --notes "MoonGet $v. Installed from MoonFiles' Settings > Add-ons." moonget-*.zip moonget-*.zip.sha256 MoonGet_*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MoonGet $v" --notes "MoonGet $v. Installed from MoonFiles' Settings > Add-ons." moonget-*.zip moonget-*.zip.sha256
