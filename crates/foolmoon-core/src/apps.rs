@@ -29,7 +29,19 @@ fn file() -> PathBuf {
 /// entry is already right: starting an app should not wake the disk.
 pub fn register(id: &str, name: &str, version: &str, pipe: &str) -> std::io::Result<()> {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    if find(id).is_some_and(|a| passing(&exe, &a.exe, &std::env::temp_dir())) {
+        return Ok(());
+    }
     put(id, App { name: name.into(), exe, version: version.into(), pipe: pipe.into(), ..App::default() })
+}
+
+/// Whether `exe` is only passing through: a copy started from the temporary folder never takes the place of the one that is
+/// installed, or the others would look for the app where it is gone tomorrow. Pure.
+fn passing(exe: &str, listed: &str, temp: &Path) -> bool {
+    let low = |p: &str| p.replace('/', "\\").to_lowercase();
+    let temp = low(&temp.display().to_string());
+    let inside = |p: &str| !temp.is_empty() && low(p).starts_with(&temp);
+    inside(exe) && !listed.is_empty() && !inside(listed)
 }
 
 pub fn put(id: &str, mut app: App) -> std::io::Result<()> {
@@ -95,4 +107,19 @@ pub fn all() -> Vec<(String, App)> {
 
 pub fn find(id: &str) -> Option<App> {
     all().into_iter().find(|(i, _)| i == id).map(|(_, a)| a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_in_the_temporary_folder_does_not_replace_the_installed_app() {
+        let temp = Path::new(r"C:\Users\a\AppData\Local\Temp\");
+        let (copy, own) = (r"C:\Users\A\AppData\Local\Temp\shots\mn.exe", r"C:\Users\a\AppData\Local\FoolMoon\MoonNotes\moonnotes-app.exe");
+        assert!(passing(copy, own, temp));
+        assert!(!passing(own, copy, temp)); // the installed one takes its place back
+        assert!(!passing(own, own, temp));
+        assert!(!passing(copy, "", temp)); // nothing listed: better than nothing
+    }
 }

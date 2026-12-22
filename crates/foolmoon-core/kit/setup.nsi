@@ -156,8 +156,20 @@ Function ${un}SetAside
       ClearErrors
       Delete "$INSTDIR\$R5"
       ${If} ${Errors}
-        Delete "$INSTDIR\$R5.old"
-        Rename "$INSTDIR\$R5" "$INSTDIR\$R5.old"
+        ; the copy that stepped aside last time may still run too (a terminal left open through two updates): the next free name
+        StrCpy $R4 ""
+        StrCpy $R3 1
+        ${Do}
+          ClearErrors
+          Delete "$INSTDIR\$R4$R5.old"
+          Rename "$INSTDIR\$R5" "$INSTDIR\$R4$R5.old"
+          ${IfNot} ${Errors}
+          ${OrIf} $R3 >= 9
+            ${ExitDo}
+          ${EndIf}
+          IntOp $R3 $R3 + 1
+          StrCpy $R4 "$R3-"
+        ${Loop}
       ${EndIf}
     ${EndIf}
     FindNext $R6 $R5
@@ -195,11 +207,17 @@ FunctionEnd
 !macro AWAY FILE
   !define A ${__COUNTER__}
   Delete "${FILE}.old"
+  Delete "${FILE}.2.old"
   ClearErrors
   Delete "${FILE}"
   IfErrors 0 gone_${A}
+    ClearErrors
     Rename "${FILE}" "${FILE}.old"
+    ; (that name is held as well, by the version before)
+    IfErrors 0 +2
+      Rename "${FILE}" "${FILE}.2.old"
     Delete /REBOOTOK "${FILE}.old"
+    Delete /REBOOTOK "${FILE}.2.old"
   gone_${A}:
   ClearErrors
   !undef A
@@ -319,7 +337,7 @@ Section
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; a copy that stepped aside still runs: told to close once more, whatever keeps it running starts the new one in its place
-  ${If} ${FileExists} "$INSTDIR\${EXE}.old"
+  ${If} ${FileExists} "$INSTDIR\*${EXE}.old"
     ${For} $R7 1 6
       Call SayQuit
       Sleep 300
@@ -376,6 +394,7 @@ Section Uninstall
   !insertmacro EACH files AWAY
   ; folders from the deepest up; one with something of the user's in it stays
   !insertmacro EACH folders RMDir
+  Delete "$INSTDIR\*.exe.old"
   Delete "$INSTDIR\files.txt"
   Delete "$INSTDIR\folders.txt"
   Delete "$INSTDIR\uninstall.exe"
