@@ -63,7 +63,8 @@ jobs:
           $v = '${{ github.ref_name }}'.TrimStart('v')
           python tools/pack_extension.py --firefox
           $zip = "moonget-$v-firefox.zip"
-          Move-Item "dist/moonget-firefox-$v.zip" $zip
+          # (the extension has a version of its own, and the script names its zip by that)
+          Move-Item (Get-ChildItem dist/moonget-firefox-*.zip | Select-Object -First 1).FullName $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip" | Out-File -Encoding ascii "$zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
