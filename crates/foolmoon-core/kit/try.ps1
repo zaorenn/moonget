@@ -10,7 +10,14 @@ $dir = Join-Path $env:LOCALAPPDATA "FoolMoon\$($app.dir)"
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FoolMoon.$($app.id)"
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "FoolMoon\$($app.name).lnk"
 function Must($what, $ok) { if (-not $ok) { throw "NOT: $what" }; "ok  $what" }
-function Run($exe) { (Start-Process $exe -ArgumentList '/S' -PassThru -Wait).ExitCode }
+# (not Start-Process -Wait: that waits for everything the installer started as well, and an update starts the app's background
+# parts again, so it never came back)
+function Run($exe) {
+  $r = Start-Process $exe -ArgumentList '/S' -PassThru
+  $null = $r.Handle
+  if (-not $r.WaitForExit(180000)) { throw "NOT: $(Split-Path $exe -Leaf) comes to an end within three minutes" }
+  $r.ExitCode
+}
 if ((Test-Path $dir) -or (Test-Path $key)) { throw "$($app.name) is installed here; this test is for a clean machine." }
 
 Must 'installs' ((Run $Setup) -eq 0)
@@ -28,8 +35,10 @@ $p.Refresh(); "    {0:n0} MB of its own memory, {1:n2} s of processor time" -f (
 Must 'updates while it is open' ((Run $Setup) -eq 0)
 Must 'it closed by itself for that' $p.HasExited
 'a file of mine' | Set-Content (Join-Path $dir 'mine.txt')
-Must 'is removed' ((Run (Join-Path $dir 'uninstall.exe')) -eq 0)
-for ($i = 0; $i -lt 40 -and (Test-Path (Join-Path $dir 'uninstall.exe')); $i++) { Start-Sleep -Milliseconds 250 }
+# (the uninstaller goes on in a copy of itself, so its own end says nothing yet; its program is the last thing to go)
+$null = Run (Join-Path $dir 'uninstall.exe')
+for ($i = 0; $i -lt 240 -and (Test-Path (Join-Path $dir 'uninstall.exe')); $i++) { Start-Sleep -Milliseconds 250 }
+Must 'is removed' (-not (Test-Path (Join-Path $dir 'uninstall.exe')))
 Must 'leaves only what is not its own' ((Get-ChildItem $dir -Recurse -File).Name -join ',' -eq 'mine.txt')
 Must 'Windows no longer lists it' (-not (Test-Path $key))
 Must 'nor does the Start menu' (-not (Test-Path $lnk))
