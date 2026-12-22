@@ -2,16 +2,19 @@ name: Release
 
 # Push a tag like v0.1.0: builds moonget.exe for x64 and arm64, zips each with the licence, and publishes a GitHub release
 # with the zips and their SHA-256. MoonFiles installs the add-on from these zips, checking the SHA-256 against the list in its own
-# repository (addons.json).
+# repository (addons.json). The installer comes along, with the signature the launcher asks for before it installs anything (made with the
+# secret UPDATE_SIGNING_KEY; without it a tag stops). Started by hand it only builds, unsigned.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: github.ref_type == 'tag'
     runs-on: windows-latest
     strategy:
       matrix:
@@ -67,8 +70,51 @@ jobs:
           name: ${{ matrix.arch }}
           path: moonget-*.zip*
 
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "v$(grep -m1 '^version' Cargo.toml | sed 's/[^"]*"\([^"]*\)".*/\1/')" = "$GITHUB_REF_NAME"
+
+      - name: Build
+        run: cargo build --release -p moonget
+
+      - name: Gather the files
+        shell: bash
+        run: |
+          mkdir -p dist/app dist/out
+          cp target/release/moonget.exe dist/app/
+          cp LICENSE dist/app/LICENSE.txt
+          cp NOTICE dist/app/NOTICE.txt
+
+      - name: NSIS
+        shell: pwsh
+        run: if (-not (Test-Path 'C:/Program Files (x86)/NSIS/makensis.exe')) { winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements }
+
+      - name: Installer
+        env:
+          UPDATE_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.UPDATE_SIGNING_KEY || '' }}
+        shell: bash
+        run: node crates/foolmoon-core/kit/pack.mjs dist/app dist/out --version "$(grep -m1 '^version' Cargo.toml | sed 's/[^"]*"\([^"]*\)".*/\1/')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/out/MoonGet_*
+          if-no-files-found: error
+
   release:
-    needs: build
+    if: github.ref_type == 'tag'
+    needs: [build, installer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -79,4 +125,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MoonGet $v" --notes "MoonGet $v. Installed from MoonFiles' Settings > Add-ons." moonget-*.zip moonget-*.zip.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MoonGet $v" --notes "MoonGet $v. Installed from MoonFiles' Settings > Add-ons." moonget-*.zip moonget-*.zip.sha256 MoonGet_*
