@@ -1,26 +1,20 @@
-<p align="center"><img src="assets/moonget-256.png" width="112" alt="MoonGet"></p>
+<p align="center"><img src="assets/moonget-256.png" width="112" alt=""></p>
 
 <h1 align="center">MoonGet</h1>
 
-<p align="center">
-  <b>The download manager of <a href="https://github.com/zaorenn/moonfiles">MoonFiles</a>.</b><br>
-  Many connections per file, pause and resume, torrents and magnet links, and videos you can watch before they finish.<br>
-  Written in Rust, free and open source.
-</p>
-
-<p align="center">
-  <a href="https://github.com/zaorenn/moonget/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/zaorenn/moonget?label=release&color=ff6a1a&labelColor=232326"></a>
-  <img alt="Windows 11, x64 and ARM64" src="https://img.shields.io/badge/Windows_11-x64_|_ARM64-3d3d44?labelColor=232326">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3d3d44?labelColor=232326"></a>
-</p>
+<p align="center">A download manager for Windows, written in Rust: many connections per file, torrents and magnet links, and videos you can
+watch before they finish. Part of FoolMoon.<br>
+<a href="#türkçe">Türkçe</a></p>
 
 ## Install
 
-MoonGet is an add-on: it comes through MoonFiles and needs it.
+From [FoolMoon](https://github.com/zaorenn/foolmoon-launcher) → Apps, or with the installer from
+[Releases](https://github.com/zaorenn/moonget/releases). It installs for you alone, asks for no administrator, and takes back what it set in
+Windows when you remove it.
 
-1. In MoonFiles open **Settings › Add-ons › MoonGet** and click **Install**. It is downloaded from this repository's
-   releases, checked against its SHA-256 before it is installed, and can be removed from the same page at any time.
-2. That is all for downloads started in MoonFiles. For the browser's downloads, add the extension (below).
+MoonGet has no window of its own: its downloads are a page of [MoonFiles](https://github.com/zaorenn/moonfiles), and the notch shows what is
+running with its speed. A download can be started from MoonFiles, from [MoonBrowser](https://github.com/zaorenn/moonbrowser), from another
+browser through the extension below, or from a command line.
 
 ## Use it
 
@@ -44,10 +38,10 @@ MoonGet is an add-on: it comes through MoonFiles and needs it.
 
 ## The browser extension (Chrome and Edge)
 
-The extension hands the browser's downloads to MoonGet. It is **not in the Chrome Web Store or Edge Add-ons yet**, and it is
-not inside the add-on that MoonFiles installs. Until it is in the stores, load it by hand:
+MoonBrowser needs no extension. For Chrome and Edge, the extension hands the browser's downloads to MoonGet. It is **not in the Chrome Web
+Store or Edge Add-ons yet**; until it is, load it by hand:
 
-1. Install MoonGet from MoonFiles first (step 1 above): that also tells Chrome and Edge where MoonGet is.
+1. Install MoonGet first (above): that also tells Chrome, Edge and Firefox where MoonGet is.
 2. Download this repository as a ZIP (**Code › Download ZIP**, or
    [this link](https://github.com/zaorenn/moonget/archive/refs/heads/main.zip)) and unzip it.
 3. Open `chrome://extensions` (or `edge://extensions`), switch on **Developer mode**, click **Load unpacked** and choose the
@@ -65,10 +59,8 @@ stay with the browser.
 The same extension runs in Firefox 140 or newer. It is **not on addons.mozilla.org yet**, so for now it is loaded as a temporary
 add-on (Firefox forgets it when it closes):
 
-1. Install MoonGet from MoonFiles, then run `moonget --register` once: Firefox needs its own entry for the program
-   (Chrome and Edge are told by MoonFiles, Firefox is told by this command).
-2. Download `moonget-<version>-firefox.zip` from the [latest release](https://github.com/zaorenn/moonget/releases/latest)
-   (or make it yourself: `python tools/pack_extension.py --firefox` gives `dist/moonget-firefox-<version>.zip`).
+1. Install MoonGet.
+2. Make the zip from this repository: `python tools/pack_extension.py --firefox` gives `dist/moonget-firefox-<version>.zip`.
 3. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...** and choose that zip.
 
 What is different in Firefox: it has no hook that holds a download until its name is known, so MoonGet takes a download
@@ -92,8 +84,8 @@ site's cookies come from the window's own store (a container tab's too, for the 
 The browser's own download is paused, not cancelled, while the extension decides, so a download MoonGet does not take goes
 on in the browser where it was and a one-time link stays good. A private window's download goes with that window's cookies. When a
 site refuses the link itself, MoonGet tries once from the address the browser's download had reached (without the cookies
-when that is another site). It talks to `moonget.exe --native-host` through native messaging; MoonFiles registers it when
-it installs the add-on (by hand: `moonget --register`). While loaded unpacked its id is
+when that is another site). It talks to `moonget.exe --native-host` through native messaging; the installer registers it
+(by hand: `moonget --register`). While loaded unpacked its id is
 `nnahiokdnajpahfljmlmknnpodcjebeo`.
 
 #### The program's interface
@@ -111,7 +103,7 @@ another host name are refused.
 |---|---|
 | `crates/mg-engine` | The HTTP/HTTPS engine: pieces, connections, pause, resume |
 | `crates/mg-torrent` | Torrents and magnet links, and watching while downloading: librqbit, the buffer, the local stream, subtitles, audio |
-| `crates/moonget` | The program MoonFiles starts: both engines behind the aria2-compatible JSON-RPC interface |
+| `crates/moonget` | The program itself: both engines behind the aria2-compatible JSON-RPC interface |
 | `extension/` | The Chrome and Edge extension (Manifest V3) |
 | `vendor/librqbit` | [librqbit](https://github.com/ikatson/rqbit) 9.1.0 (Apache-2.0) with a few patches, listed in `vendor/librqbit/TORWATCH.md` |
 
@@ -121,7 +113,7 @@ another host name are refused.
 cargo build --release -p moonget
 ```
 
-A tag like `v0.2.0` builds the x64 and ARM64 zips with their SHA-256 and publishes them as a release.
+`node ../foolmoon-launcher/crates/foolmoon-core/kit/pack.mjs <folder with moonget.exe> <where to> --version <x.y.z>` makes the installer.
 
 </details>
 
@@ -134,3 +126,18 @@ A tag like `v0.2.0` builds the x64 and ARM64 zips with their SHA-256 and publish
 
 MIT, see [LICENSE](LICENSE). MoonGet is made from [HyperDownload](https://github.com/gelenmedya/hyperdownload) by Özer Güzel (gelenmedya), MIT; the
 copyright of that work stays with its author. [NOTICE](NOTICE) says what changed.
+
+---
+
+## Türkçe
+
+Windows için, Rust ile yazılmış bir indirme yöneticisi. FoolMoon'un parçası.
+
+- **Bir dosya, birçok bağlantı.** Dörtle başlar, hız arttıkça on altıya kadar çıkar; duraklatılır, bilgisayar yeniden başlasa da kaldığı yerden sürer.
+- **Torrent ve magnet**: hangi dosyaları istediğini sorar.
+- **İnerken izle:** torrentteki video, inen parçalardan Peek'te oynar.
+- **Güvenli:** site bir SHA-256 verdiyse dosya onunla karşılaştırılır, inen dosya Windows'un "internetten geldi" işaretini taşır.
+- İndirmeler MoonFiles'ın bir sayfasıdır; notch'ta yüzdesi ve hızı görünür. MoonBrowser'dan doğrudan, Chrome ve Edge'den eklentiyle gelir.
+
+**Kurulum:** FoolMoon → Uygulamalar. **Lisans:** MIT; Özer Güzel'in [HyperDownload](https://github.com/gelenmedya/hyperdownload) projesi üzerine
+kuruludur, o işin telif hakkı kendisinindir.

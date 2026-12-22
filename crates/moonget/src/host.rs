@@ -142,15 +142,28 @@ fn is_addable(url: &str) -> bool {
 /// MoonFiles shows a download as a card of its Status Center (a running one takes the message to its window).
 pub fn show_in_moonfiles(p: &Places, gid: &str) {
     let Some(rf) = &p.moonfiles else { return };
-    let mut cmd = std::process::Command::new(rf);
-    cmd.arg(format!("--hd-follow={gid}"));
+    start(rf, &format!("--hd-follow={gid}"));
+}
+
+/// Opens the downloads page of MoonFiles: the one named by MoonFiles itself, listed with the FoolMoon apps, or installed beside
+/// this program. False when there is none.
+pub fn open_downloads(p: &Places) -> bool {
+    let listed = || foolmoon_core::apps::find("moonfiles").map(|a| PathBuf::from(a.exe));
+    let beside = || Some(std::env::current_exe().ok()?.parent()?.parent()?.join("MoonFiles").join("moonfiles.exe"));
+    let exe = p.moonfiles.clone().or_else(|| listed().filter(|e| e.is_file())).or_else(|| beside().filter(|e| e.is_file()));
+    exe.is_some_and(|e| start(&e, "--downloads"))
+}
+
+fn start(exe: &Path, arg: &str) -> bool {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(arg);
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000 | 0x0000_0008 | 0x0100_0000);
     }
-    let _ = cmd.spawn();
+    cmd.spawn().is_ok()
 }
 
 fn add(p: &Places, msg: &Value) -> Value {

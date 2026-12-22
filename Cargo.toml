@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/mg-engine", "crates/mg-torrent", "crates/moonget"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 license = "MIT"
 publish = false

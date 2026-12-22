@@ -49,10 +49,17 @@ VIAddVersionKey FileDescription "${NAME} setup"
 VIAddVersionKey CompanyName "FoolMoon"
 VIAddVersionKey LegalCopyright "${LICENSE}"
 
-!define MUI_ICON "${KIT}\setup.ico"
-!define MUI_UNICON "${KIT}\setup.ico"
-!define MUI_BGCOLOR 161113
-!define MUI_TEXTCOLOR F3ECE8
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!include "${KIT}\dark.nsh"
+!define MUI_BGCOLOR ${DARK_GROUND}
+!define MUI_TEXTCOLOR ${DARK_INK}
+!define MUI_CUSTOMFUNCTION_GUIINIT DarkFrame
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.DarkFrame
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "${KIT}\head.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "${KIT}\head.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${KIT}\side.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${KIT}\side.bmp"
 !define MUI_WELCOMEPAGE_TITLE "$(hello)"
@@ -62,21 +69,33 @@ VIAddVersionKey LegalCopyright "${LICENSE}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "$(openIt)"
 !define MUI_FINISHPAGE_NOREBOOTSUPPORT
-!define MUI_INSTFILESPAGE_COLORS "F3ECE8 161113"
+!define MUI_INSTFILESPAGE_COLORS "F5EEEE 151110"
 !define MUI_INSTFILESPAGE_PROGRESSBAR "smooth"
 !define MUI_PAGE_HEADER_TEXT "${NAME}"
 !define MUI_PAGE_HEADER_SUBTEXT " "
 
 !insertmacro MUI_PAGE_WELCOME
 !ifdef LEGAL
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
   !insertmacro MUI_PAGE_LICENSE "${LEGAL}"
 !endif
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DarkPage
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow
 !insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DarkPage
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.DarkPage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Turkish"
+
+!insertmacro DARK_WINDOW ""
+!insertmacro DARK_WINDOW "un."
+
+Function FinishShow
+  !insertmacro DARK_CHECK $mui.FinishPage.Run
+FunctionEnd
 
 LangString hello ${LANG_ENGLISH} "${NAME}"
 LangString hello ${LANG_TURKISH} "${NAME}"

@@ -1,4 +1,4 @@
-//! MoonGet, the download manager add-on of MoonFiles.
+//! MoonGet, the download manager of FoolMoon; its window is a page of MoonFiles.
 //!
 //!   moonget serve [--data <folder>] [--downloads <folder>]
 //!       The program MoonFiles starts: a local server on 127.0.0.1 (a free port) with the aria2-compatible JSON-RPC at `/jsonrpc`
@@ -79,8 +79,15 @@ fn main() {
                 std::process::exit(2);
             }
         },
+        // opened from the Start menu: its window is the downloads page of MoonFiles
+        None if !has_console => {
+            if !host::open_downloads(&host::places()) {
+                console::fail(false, "MoonGet indirmelerini MoonFiles'ın içinde gösterir. Önce MoonFiles'ı kur.\n\nMoonGet shows its downloads inside MoonFiles. Install MoonFiles first.");
+                std::process::exit(1);
+            }
+        }
         _ => {
-            console::fail(has_console, "moonget serve [--data <folder>] [--downloads <folder>]\nmoonget get <url> [folder]\nmoonget continue <file.hdpart.json>\nmoonget <file.torrent | magnet:...>\nmoonget --register | --unregister\n\nMoonGet is the download manager add-on of MoonFiles.");
+            console::fail(has_console, "moonget serve [--data <folder>] [--downloads <folder>]\nmoonget get <url> [folder]\nmoonget continue <file.hdpart.json>\nmoonget <file.torrent | magnet:...>\nmoonget --register | --unregister\n\nMoonGet is the download manager of FoolMoon. Its downloads are a page of MoonFiles.");
             std::process::exit(2);
         }
     }

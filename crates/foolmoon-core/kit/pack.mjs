@@ -56,7 +56,7 @@ if (Array.isArray(app.restart) && app.restart.length) {
   mkdirSync(out, { recursive: true });
   writeFileSync(restart, `${app.restart.map((_, i) => `Var Restart${i}`).join('\n')}\n!macro RESTART_LOOK\n${look}\n!macroend\n!macro RESTART_DO\n${run}\n!macroend\n`);
 }
-const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}), ...(app.afterInstall ? { AFTER: app.afterInstall } : {}), ...(restart ? { RESTART: restart } : {}) };
+const def = { ID: app.id, AUMID: app.aumid ?? `FoolMoon.${app.name}`, NAME: app.name, VERSION: version, VERSION4: version.replace(/-.*/, '') + '.0', EXE: app.exe, DIR: app.dir, PAYLOAD: payload, OUT: file, KIT, ICON: [join(KIT, 'icons', app.id + '.ico'), join(KIT, 'setup.ico')].find(existsSync), REPO: app.repo, LICENSE: app.license, ...(app.showLicense ? { LEGAL: resolve('LICENSE') } : {}), ...(app.afterInstall ? { AFTER: app.afterInstall } : {}), ...(restart ? { RESTART: restart } : {}) };
 execFileSync(found, ['/V2', '/WX', '/INPUTCHARSET', 'UTF8', ...Object.entries(def).map(([k, v]) => `/D${k}=${v}`), join(KIT, 'setup.nsi')], { stdio: 'inherit' });
 
 const sha = createHash('sha256').update(readFileSync(file)).digest('hex');
