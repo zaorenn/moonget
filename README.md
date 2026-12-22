@@ -40,7 +40,7 @@ MoonGet is an add-on: it comes through MoonFiles and needs it.
   `"hdSeeding": true` (and `"seeder": "true"`, `"uploadLength"`); once its limit is reached, or when you pause or remove it, it is
   `"complete"`. A torrent stopped by its limit stays stopped after a restart until you start it again. The ratio counts what has gone
   out since the program started.
-- **Watch** a video from a torrent while it downloads: it plays in DirectLook from the parts already there.
+- **Watch** a video from a torrent while it downloads: it plays in Peek from the parts already there.
 
 ## The browser extension (Chrome and Edge)
 
@@ -132,4 +132,5 @@ A tag like `v0.2.0` builds the x64 and ARM64 zips with their SHA-256 and publish
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). MoonGet is made from [HyperDownload](https://github.com/gelenmedya/hyperdownload) by Özer Güzel (gelenmedya), MIT; the
+copyright of that work stays with its author. [NOTICE](NOTICE) says what changed.
