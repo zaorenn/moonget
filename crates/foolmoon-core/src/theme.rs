@@ -195,6 +195,18 @@ impl Material {
     pub fn of(id: &str) -> Option<Material> {
         Material::ALL.into_iter().find(|m| m.id() == id)
     }
+    /// Liquid glass, by night (`Glass`) and by day (`Crystal`).
+    pub fn liquid(self) -> bool {
+        matches!(self, Material::Glass | Material::Crystal)
+    }
+    /// How clear it may be made: glass nearly all the way, stone only so far.
+    pub fn clearest(self) -> f64 {
+        if self.liquid() {
+            0.95
+        } else {
+            0.6
+        }
+    }
     /// How the material is finished when nothing was changed.
     pub fn finish(self) -> Finish {
         recipe(self).finish
@@ -209,8 +221,11 @@ pub enum Texture {
     Paper,
 }
 
-/// 0…1 each, but `clear` (0…0.6), `blur` and `radius` (pixels) and `angle`: where the light comes
+/// 0…1 each, but `clear` (0…0.6, for liquid glass 0…0.95), `blur` and `radius` (pixels) and `angle`: where the light comes
 /// from, in degrees round like a clock, 315 the upper left.
+///
+/// Glass is made of seven of them: `gloss` is what its rim reflects, `tint` how strongly it is coloured, `clear` how much comes
+/// through, `blur` how soft that is, `refract` how far the edge bends it, `fringe` how far that parts red from blue, `shadow` what it throws under itself.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Finish {
     pub depth: f64,
@@ -221,6 +236,10 @@ pub struct Finish {
     pub blur: f64,
     pub radius: f64,
     pub angle: f64,
+    pub tint: f64,
+    pub refract: f64,
+    pub fringe: f64,
+    pub shadow: f64,
 }
 
 struct Recipe {
@@ -237,15 +256,15 @@ struct Recipe {
     finish: Finish,
 }
 fn recipe(m: Material) -> Recipe {
-    let r = |light, [l, c]: [f64; 2], [sunk, raise, canvas]: [f64; 3], [depth, soft, gloss, grain, clear, blur, radius, angle]: [f64; 8], texture| Recipe { light, l, c, hue: None, sunk, raise, canvas, texture, finish: Finish { depth, soft, gloss, grain, clear, blur, radius, angle } };
+    let r = |light, [l, c]: [f64; 2], [sunk, raise, canvas]: [f64; 3], [depth, soft, gloss, grain, clear, blur, radius, angle]: [f64; 8], texture| Recipe { light, l, c, hue: None, sunk, raise, canvas, texture, finish: Finish { depth, soft, gloss, grain, clear, blur, radius, angle, tint: 0.5, refract: if m.liquid() { 0.65 } else { 0.5 }, fringe: if m.liquid() { 0.35 } else { 0. }, shadow: 0.5 } };
     match m {
         Material::Moonstone => r(false, [0.222, 0.008], [-0.038, 0.03, -0.018], [0.5, 0.5, 0.35, 0.25, 0.06, 28., 12., 315.], Texture::Grain),
-        Material::Glass => r(false, [0.215, 0.01], [-0.045, 0.035, -0.02], [0.35, 0.55, 0.65, 0.1, 0.34, 28., 14., 315.], Texture::Grain),
+        Material::Glass => r(false, [0.215, 0.01], [-0.045, 0.035, -0.02], [0.35, 0.55, 0.8, 0., 0.7, 20., 16., 315.], Texture::Grain),
         Material::Frost => r(false, [0.262, 0.01], [-0.045, 0.04, -0.02], [0.3, 0.7, 0.45, 0.35, 0.26, 40., 14., 315.], Texture::Grain),
         Material::Obsidian => r(false, [0.148, 0.006], [-0.03, 0.03, -0.018], [0.4, 0.35, 0.9, 0., 0., 24., 12., 315.], Texture::Grain),
         Material::Ceramic => r(true, [0.918, 0.008], [-0.03, 0.022, -0.014], [0.6, 0.65, 0.6, 0.08, 0., 24., 14., 315.], Texture::Grain),
         Material::Titanium => r(false, [0.312, 0.005], [-0.05, 0.034, -0.022], [0.3, 0.25, 0.5, 0.5, 0., 24., 8., 300.], Texture::Brushed),
-        Material::Crystal => r(true, [0.952, 0.012], [-0.03, 0.02, -0.016], [0.3, 0.75, 0.85, 0.04, 0.38, 34., 16., 315.], Texture::Grain),
+        Material::Crystal => r(true, [0.952, 0.012], [-0.03, 0.02, -0.016], [0.3, 0.75, 0.9, 0., 0.62, 22., 16., 315.], Texture::Grain),
         Material::Paper => Recipe { hue: Some(1.45), ..r(true, [0.93, 0.02], [-0.028, 0.02, -0.012], [0.18, 0.4, 0.1, 0.6, 0., 20., 10., 315.], Texture::Paper) },
     }
 }
@@ -339,8 +358,28 @@ pub struct Relief {
     pub float: Vec<Shade>,
 }
 
+/// A pane of glass in numbers, the same for whoever draws it: the live glass behind a window (crates/rf-glass) or a page of the
+/// launcher (src/ui/glass.ts). What is behind is blurred (`sigma`, pixels), its colours made `saturate` times as strong, multiplied
+/// by `gain`, raised by `lift`, then covered by `tint` to the share `density`. `gain` and `lift` keep words readable: on dark glass
+/// white behind it is dimmed, under light glass black is raised.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Glass {
+    pub sigma: f64,
+    pub saturate: f64,
+    pub gain: f64,
+    pub lift: f64,
+    pub tint: Color,
+    pub density: f64,
+    pub refract: f64,
+    pub fringe: f64,
+    pub reflect: f64,
+    pub shadow: f64,
+    pub angle: f64,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Look {
+    pub glass: Glass,
     pub material: Material,
     pub texture: Texture,
     pub finish: Finish,
@@ -348,6 +387,10 @@ pub struct Look {
     /// Where shade falls.
     pub fall: (f64, f64),
     pub relief: Relief,
+}
+
+fn milli(v: f64) -> f64 {
+    (v * 1000. + 0.5).floor() / 1000.
 }
 
 fn tenth(v: f64) -> f64 {
@@ -361,7 +404,7 @@ impl Choice {
         let r = recipe(self.material);
         let num = |k: &str, lo: f64, hi: f64, own: f64| self.finish.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(own, |v| v.clamp(lo, hi));
         let o = r.finish;
-        let f = Finish { depth: num("depth", 0., 1., o.depth), soft: num("soft", 0., 1., o.soft), gloss: num("gloss", 0., 1., o.gloss), grain: num("grain", 0., 1., o.grain), clear: num("clear", 0., 0.6, o.clear), blur: num("blur", 0., 60., o.blur), radius: num("radius", 4., 22., o.radius), angle: num("angle", 0., 360., o.angle) };
+        let f = Finish { depth: num("depth", 0., 1., o.depth), soft: num("soft", 0., 1., o.soft), gloss: num("gloss", 0., 1., o.gloss), grain: num("grain", 0., 1., o.grain), clear: num("clear", 0., self.material.clearest(), o.clear), blur: num("blur", 0., 60., o.blur), radius: num("radius", 4., 22., o.radius), angle: num("angle", 0., 360., o.angle), tint: num("tint", 0., 1., o.tint), refract: num("refract", 0., 1., o.refract), fringe: num("fringe", 0., 1., o.fringe), shadow: num("shadow", 0., 1., o.shadow) };
 
         // the stone: a colour picked for a light material is taken as it is, for a dark one only tints it
         let p = self.stone.map(to_lch);
@@ -373,7 +416,10 @@ impl Choice {
             Some(p) => r.l + ((p[0] - 0.22) * 0.35).clamp(-0.05, 0.06),
             None => r.l,
         };
-        let c = p.map_or(r.c, |p| p[1].min(if light { 0.06 } else { 0.045 }));
+        // the tint: at half strength as strong as stone may be, below it fades to grey, above it is coloured glass
+        let cap = if light { 0.06 } else { 0.045 };
+        let most = if f.tint <= 0.5 { cap * f.tint * 2. } else { cap + (f.tint - 0.5) * if light { 0.14 } else { 0.2 } };
+        let c = p.map_or(r.c * (f.tint * 2.).min(1.), |p| p[1].min(most));
         let h = p.filter(|p| p[1] > 0.004).map_or(r.hue.unwrap_or(self.base.hue()), |p| p[2]);
         let at = |dl: f64| from_lch([l + dl, c, h]);
         let (stone, raise, sunk, canvas, float) = (at(0.), at(r.raise), at(r.sunk), at(r.canvas), at(if light { 0.03 } else { r.raise + 0.012 }));
@@ -394,6 +440,28 @@ impl Choice {
         let white = Color::WHITE.contrast(wanted);
         let on_accent = if white >= 4.5 || white > deep.contrast(wanted) { Color::WHITE } else { deep };
         let accent = if on_accent.contrast(wanted) >= 4.5 { wanted } else { readable(wanted, &[on_accent], 4.5) };
+
+        // glass over anything at all: over white (or black) words must still be read, so that much of it is taken away
+        let density = milli(1. - f.clear);
+        let reads = |g: f64| {
+            let c = pack([g; 3]).toward(stone, density);
+            ink1.contrast(c) >= 4.6 && ink2.contrast(c) >= 3.
+        };
+        let (mut gain, mut lift) = (1., 0.);
+        if !reads(if light { 0. } else { 1. }) {
+            let (mut lo, mut hi) = (0., 1.);
+            for _ in 0..12 {
+                let mid = (lo + hi) / 2.;
+                if reads(if light { 1. - mid } else { mid }) {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            gain = lo;
+            lift = if light { 1. - lo } else { 0. };
+        }
+        let glass = Glass { sigma: milli(f.blur * 0.37), saturate: 1.8, gain: milli(gain), lift: milli(lift), tint: stone, density, refract: f.refract, fringe: f.fringe, reflect: f.gloss, shadow: f.shadow, angle: f.angle };
 
         let rad = f.angle.to_radians();
         let fall = (-rad.sin(), rad.cos());
@@ -417,6 +485,7 @@ impl Choice {
         let up = |a: f64, d: f64, spread: f64| std::iter::once(lip(a)).chain(cast(d, spread)).collect::<Vec<_>>();
         let own_or = |k: &str, a: u32, b: u32| own(k).unwrap_or(Color(if light { a } else { b }));
         Look {
+            glass,
             material: self.material,
             texture: r.texture,
             finish: f,
@@ -451,7 +520,7 @@ impl Choice {
                 raise3: up(1., 4.5, 16.),
                 sink1: well(1.4, 3.5),
                 sink2: well(2.2, 6.),
-                float: cast(3., 12.).into_iter().chain([shade(false, fall.0 * 8., (fall.1 * 18.).max(10.), 44., Color::BLACK.with_alpha(if light { 0.2 } else { 0.46 }))]).collect(),
+                float: cast(3., 12.).into_iter().chain([shade(false, fall.0 * 8., (fall.1 * 18.).max(10.), 44., Color::BLACK.with_alpha(if light { 0.4 } else { 0.92 } * f.shadow))]).collect(),
             },
         }
     }
@@ -561,7 +630,7 @@ impl Theme {
         let mut v = serde_json::json!({
             "schema": 2, "name": self.name, "font": self.font, "motion": self.motion,
             "choice": { "base": c.base, "material": c.material, "stone": c.stone, "accent": c.accent, "finish": c.finish, "ink": c.ink.iter().cloned().collect::<std::collections::BTreeMap<_, _>>() },
-            "tokens": t, "finish": f, "texture": x.texture,
+            "tokens": t, "finish": f, "glass": x.glass, "texture": x.texture,
             "relief": { "raise1": css(&r.raise1), "raise2": css(&r.raise2), "raise3": css(&r.raise3), "sink1": css(&r.sink1), "sink2": css(&r.sink2), "float": css(&r.float) },
             "base": c.base, "accent": t.accent, "tint": if t.light { String::new() } else { t.stone.to_string() }, "paper": if t.light { t.stone.to_string() } else { String::new() },
             "material": if t.light { "paper" } else if clear { "glass" } else { "matte" },
