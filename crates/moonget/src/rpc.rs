@@ -88,6 +88,7 @@ const METHODS: &[&str] = &[
     "hd.choices",
     "hd.choose",
     "hd.streamUrl",
+    "hd.guest",
 ];
 
 fn param_gid(params: &[Value], i: usize) -> Result<u64, Fail> {
@@ -158,6 +159,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let gid = param_gid(params, 0)?;
             match hub::named(gid) {
                 Named::Http(g) => hub.http(g).ok_or_else(|| bad("no such download"))?.pause(),
+                Named::Guest(g) => asked(hub, g, "pause")?,
                 Named::Torrent(id) => hub.torrent.pause_torrent(id).await.map_err(|e| bad(e.to_string()))?,
                 Named::Adding(key) => match hub.torrent.resolved(key) {
                     Some(id) => hub.torrent.pause_torrent(id).await.map_err(|e| bad(e.to_string()))?,
@@ -175,6 +177,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             }
             match hub::named(gid) {
                 Named::Http(g) => hub.http(g).ok_or_else(|| bad("no such download"))?.resume(),
+                Named::Guest(g) => asked(hub, g, "resume")?,
                 Named::Torrent(id) => hub.torrent.start_torrent(id).await.map_err(|e| bad(e.to_string()))?,
                 Named::Adding(key) => match hub.torrent.resolved(key) {
                     Some(id) => hub.torrent.start_torrent(id).await.map_err(|e| bad(e.to_string()))?,
@@ -192,6 +195,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             match hub::named(gid) {
                 // (an HTTP download's unfinished file goes; a finished file stays, as in aria2)
                 Named::Http(g) => hub.http(g).ok_or_else(|| bad("no such download"))?.cancel(),
+                Named::Guest(g) => asked(hub, g, "cancel")?,
                 Named::Torrent(id) => {
                     hub.torrent.remove(id, false).await.map_err(|e| bad(e.to_string()))?;
                 }
@@ -291,8 +295,17 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let Named::Torrent(id) = hub::named(gid) else { return Err(bad("only a torrent's files stream")) };
             Ok(json!(format!("{}?token={}", hub.torrent.stream_url(id, file - 1), hub.token)))
         }
+        // another app says how far a transfer of its own is, and hears what was asked for here (guest.rs)
+        "hd.guest" => {
+            let said = serde_json::from_value(params.first().cloned().unwrap_or(Value::Null)).map_err(|e| bad(e.to_string()))?;
+            Ok(json!({ "want": hub.guests.say(said) }))
+        }
         _ => Err((1, format!("No such method: {method}"))),
     }
+}
+
+fn asked(hub: &Hub, id: u64, what: &'static str) -> Result<(), Fail> {
+    if hub.guests.ask(id, what) { Ok(()) } else { Err(bad("no such download")) }
 }
 
 /// The info hash of the torrent a GID names (also once an addition has become one); `None` for anything else.
@@ -300,7 +313,7 @@ fn torrent_hash(hub: &Hub, gid: u64) -> Option<String> {
     let id = match hub::named(gid) {
         Named::Torrent(id) => id,
         Named::Adding(key) => hub.torrent.resolved(key)?,
-        Named::Http(_) => return None,
+        Named::Http(_) | Named::Guest(_) => return None,
     };
     hub.torrent.view(id, false).map(|t| t.info_hash)
 }
@@ -334,6 +347,7 @@ pub(crate) fn all(hub: &Hub) -> Vec<Value> {
     for p in hub.torrent.pending() {
         out.push(adding_status(&p));
     }
+    out.extend(hub.guests.all());
     out
 }
 
@@ -351,6 +365,7 @@ fn status_of(hub: &Hub, gid: u64) -> Option<Value> {
             Some(d) => Some(http_status(g, &d.status(), &d.url(), &hub.http_dir(g).unwrap_or_default(), d.target())),
             None => all(hub).into_iter().find(|s| s["gid"] == gid_text(g)),
         },
+        Named::Guest(_) => hub.guests.all().into_iter().find(|s| s["gid"] == gid_text(gid)),
         Named::Torrent(id) => hub.torrent.view(id, true).map(|t| with_map(hub, id, torrent_status(hub, &t))),
         // (an addition that has become a torrent answers as that torrent: the caller follows one GID from the link to the end)
         Named::Adding(key) => match hub.torrent.resolved(key) {

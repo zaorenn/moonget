@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 /// its key. An HTTP download's GID is a plain counter.
 pub const TORRENT: u64 = 0x7470 << 48;
 pub const ADDING: u64 = 0x6164 << 48;
+/// A transfer another app does itself (guest.rs).
+pub const GUEST: u64 = 0x6773 << 48;
 const KIND: u64 = 0xffff << 48;
 
 pub fn gid_text(gid: u64) -> String {
@@ -30,12 +32,14 @@ pub enum Named {
     Http(u64),
     Torrent(usize),
     Adding(u64),
+    Guest(u64),
 }
 
 pub fn named(gid: u64) -> Named {
     match gid & KIND {
         TORRENT => Named::Torrent((gid & !KIND) as usize),
         ADDING => Named::Adding(gid & !KIND),
+        GUEST => Named::Guest(gid & !KIND),
         _ => Named::Http(gid),
     }
 }
@@ -68,6 +72,7 @@ pub struct Hub {
     pub torrent: Arc<Engine>,
     /// What happens to a torrent after it has finished: how long it seeds.
     pub seeding: Arc<Seeding>,
+    pub guests: crate::guest::Guests,
     http: Mutex<Vec<HttpJob>>,
     /// HTTP downloads that ended in an earlier run (they have no `Download` any more): shown until cleared.
     ended: Mutex<Vec<EndedJob>>,
@@ -87,7 +92,7 @@ pub struct EndedJob {
 impl Hub {
     pub fn new(token: String, data: PathBuf, downloads: PathBuf, torrent: Arc<Engine>) -> Hub {
         let seeding = Seeding::new(torrent.clone(), &data);
-        let hub = Hub { token, data, downloads, torrent, seeding, http: Mutex::new(Vec::new()), ended: Mutex::new(Vec::new()), next: AtomicU64::new(1) };
+        let hub = Hub { token, data, downloads, torrent, seeding, guests: Default::default(), http: Mutex::new(Vec::new()), ended: Mutex::new(Vec::new()), next: AtomicU64::new(1) };
         hub.restore();
         hub
     }
@@ -186,6 +191,9 @@ impl Hub {
 
     /// Forgets a download that has ended (aria2's removeDownloadResult). False when it is still going.
     pub fn forget(&self, gid: u64) -> bool {
+        if let Named::Guest(id) = named(gid) {
+            return self.guests.forget(id);
+        }
         let mut http = self.http.lock().unwrap();
         if let Some(i) = http.iter().position(|j| j.gid == gid) {
             if matches!(http[i].download.status().phase, Phase::Done(_) | Phase::Failed(_) | Phase::Cancelled) {

@@ -13,6 +13,7 @@
 #![windows_subsystem = "windows"]
 
 mod console;
+mod guest;
 mod host;
 mod hub;
 mod launch;
