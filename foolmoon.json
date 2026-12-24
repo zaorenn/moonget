@@ -1,1 +1,1 @@
-{"id":"moonget","name":"MoonGet","dir":"MoonGet","exe":"moonget.exe","repo":"https://github.com/zaorenn/moonget","license":"MIT","showLicense":false,"afterInstall":"--register"}
+{"id":"moonget","name":"MoonGet","dir":"MoonGet","exe":"moonget.exe","repo":"https://github.com/zaorenn/moonget","license":"AGPL-3.0-or-later","showLicense":false,"afterInstall":"--register"}

@@ -38,7 +38,7 @@ jobs:
         run: |
           $v = '${{ github.ref_name }}'.TrimStart('v')
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/moonget.exe, LICENSE, README.md pack
+          Copy-Item target/${{ matrix.target }}/release/moonget.exe, LICENSE, NOTICE, README.md pack
           Copy-Item vendor/librqbit/LICENSE pack/LICENSE-librqbit
           $zip = "moonget-$v-${{ matrix.arch }}.zip"
           Compress-Archive -Path pack/* -DestinationPath $zip

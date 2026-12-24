@@ -17,7 +17,7 @@ BEGIN
       VALUE "ProductVersion", "0.1.0"
       VALUE "OriginalFilename", "moonget.exe"
       VALUE "InternalName", "moonget"
-      VALUE "LegalCopyright", "MIT, zaorenn; Özer Güzel (gelenmedya)"
+      VALUE "LegalCopyright", "AGPL-3.0, zaorenn; parts MIT, Özer Güzel (gelenmedya)"
     END
   END
   BLOCK "VarFileInfo"

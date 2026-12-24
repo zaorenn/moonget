@@ -125,7 +125,11 @@ cargo build --release -p moonget
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). MoonGet is made from [HyperDownload](https://github.com/gelenmedya/hyperdownload) by Özer Güzel (gelenmedya), MIT; the
+[AGPL-3.0-or-later](LICENSE), with the additional terms in [NOTICE](NOTICE): use it, change it and pass it on, also for money, but give the
+source of what you pass on or run for others under the same licence, say in it that it is based on MoonGet by zaorenn, mark what you changed,
+and give it a name and a logo of your own.
+
+MoonGet is made from [HyperDownload](https://github.com/gelenmedya/hyperdownload) by Özer Güzel (gelenmedya), MIT; the
 copyright of that work stays with its author. [NOTICE](NOTICE) says what changed.
 
 ---
@@ -141,5 +145,8 @@ Windows için, Rust ile yazılmış bir indirme yöneticisi. FoolMoon'un parças
 - **Güvenli:** site bir SHA-256 verdiyse dosya onunla karşılaştırılır, inen dosya Windows'un "internetten geldi" işaretini taşır.
 - İndirmeler MoonFiles'ın bir sayfasıdır; notch'ta yüzdesi ve hızı görünür. MoonBrowser'dan doğrudan, Chrome ve Edge'den eklentiyle gelir.
 
-**Kurulum:** FoolMoon → Uygulamalar. **Lisans:** MIT; Özer Güzel'in [HyperDownload](https://github.com/gelenmedya/hyperdownload) projesi üzerine
+**Kurulum:** FoolMoon → Uygulamalar. **Lisans:** AGPL-3.0-or-later ve [NOTICE](NOTICE) dosyasındaki ek şartlar: kullanabilir, değiştirebilir ve dağıtabilirsin; dağıttığının kaynağını
+aynı lisansla verir, MoonGet üzerine kurulu olduğunu yazar, değiştirdiğini belirtir ve kendi adını ve logonu kullanırsın.
+
+Özer Güzel'in [HyperDownload](https://github.com/gelenmedya/hyperdownload) projesi üzerine
 kuruludur, o işin telif hakkı kendisinindir.
