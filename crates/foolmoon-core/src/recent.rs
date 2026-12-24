@@ -132,7 +132,7 @@ pub fn all(since_ms: u64) -> Vec<(String, Item)> {
         .into_iter()
         .flat_map(|app| shared::read::<Vec<Item>>(&file(&app)).unwrap_or_default().into_iter().filter(|i| i.at >= since_ms).map(move |i| (app.clone(), i)))
         .collect();
-    out.sort_by(|a, b| b.1.at.cmp(&a.1.at));
+    out.sort_by_key(|x| std::cmp::Reverse(x.1.at));
     out
 }
 

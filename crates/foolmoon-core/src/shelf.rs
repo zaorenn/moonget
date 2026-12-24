@@ -68,12 +68,11 @@ pub fn all() -> Vec<Item> {
 
 /// `items` with `new` on top: the same thing put on again moves up instead of being there twice. Pure.
 pub fn with(mut items: Vec<Item>, new: Vec<Item>) -> Vec<Item> {
-    let mut at = new.first().map(|i| i.at).unwrap_or(0);
-    for mut n in new.into_iter().rev() {
+    let first = new.first().map(|i| i.at).unwrap_or(0);
+    for (mut n, at) in new.into_iter().rev().zip(first..) {
         items.retain(|i| !(i.kind == n.kind && i.value.eq_ignore_ascii_case(&n.value) && (n.kind != "text" || i.value == n.value)));
         // the same moment for several: each its own name still
         n.at = at;
-        at += 1;
         items.insert(0, n);
     }
     items.truncate(MOST);

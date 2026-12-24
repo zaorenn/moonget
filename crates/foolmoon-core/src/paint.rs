@@ -655,7 +655,7 @@ mod tests {
     fn signs_stay_in_their_square() {
         let mut p = Pic::new(40, 40);
         p.canvas().sign(&[Mark::Line(&[(4., 4.), (20., 4.), (20., 20.)]), Mark::RedArc(10., 14., 4., 0., 360.)], 8., 8., 24., 2., Color::WHITE, Color(0xFF00_00FF));
-        assert!(p.px.iter().any(|c| *c == WHITE) && p.px.iter().any(|c| *c == 0xFFFF_0000));
+        assert!(p.px.contains(&WHITE) && p.px.contains(&0xFFFF_0000));
         assert_eq!((p.at(2, 2), p.at(38, 38)), (0, 0));
     }
 

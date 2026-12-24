@@ -108,7 +108,7 @@ pub fn all(max_age_ms: u64) -> Vec<(String, Item)> {
             (now.saturating_sub(item.at) <= max_age_ms).then_some((app, item))
         })
         .collect();
-    out.sort_by(|a, b| b.1.at.cmp(&a.1.at));
+    out.sort_by_key(|x| std::cmp::Reverse(x.1.at));
     out
 }
 
