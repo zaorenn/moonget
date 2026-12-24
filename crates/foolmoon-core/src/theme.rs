@@ -595,6 +595,10 @@ impl Theme {
     pub fn load() -> Option<Theme> {
         own_file().and_then(|f| std::fs::read(shared::path(&f)).ok()).and_then(|b| Theme::parse(&b)).or_else(Theme::load_shared)
     }
+    /// Whether FoolMoon's Settings ask for less motion, or none: an app whose own setting says nothing else keeps still then.
+    pub fn calm() -> bool {
+        Theme::load().is_some_and(|t| t.motion != "full")
+    }
     /// The look every app shares, whatever this program chose for itself.
     pub fn load_shared() -> Option<Theme> {
         Theme::parse(&std::fs::read(shared::path(Theme::FILE)).ok()?)
