@@ -95,7 +95,7 @@ impl Item {
         }
         match self.kind {
             Kind::Switch => v.is_boolean(),
-            Kind::Choice => self.choices.iter().any(|c| c.value == *v),
+            Kind::Choice => self.choices.iter().any(|c| same(&c.value, v)),
             Kind::Slider | Kind::Number => v.as_f64().is_some_and(|n| n.is_finite() && self.range.is_none_or(|r| (r.min..=r.max).contains(&n))),
             Kind::Text => v.as_str().is_some_and(|s| s.len() <= 4096 && !s.contains(['\n', '\r', '\0'])),
             Kind::Color => v.as_str().is_some_and(|s| s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())),
@@ -106,6 +106,14 @@ impl Item {
 impl Sheet {
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.pages.iter().flat_map(|p| &p.items).find(|i| i.key == key)
+    }
+}
+
+/// Whether two values are one: a number is the same with and without ".0" (a page writes 2.0 as 2).
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
     }
 }
 
@@ -208,6 +216,13 @@ mod tests {
         assert!(show(&Sheet { app: "../x".into(), ..Default::default() }).is_err() && sheet("..").is_none() && wishes("a/b").is_empty());
         std::env::remove_var("FOOLMOON_SHARED");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_choice_is_found_with_or_without_its_point_nought() {
+        let ratio = Item { kind: Kind::Choice, choices: vec![Choice { value: json!(2.0), label: "2×".into() }, Choice { value: json!(1.5), label: "1.5×".into() }], ..Default::default() };
+        assert!(ratio.takes(&json!(2)) && ratio.takes(&json!(2.0)) && ratio.takes(&json!(1.5)));
+        assert!(!ratio.takes(&json!(3)) && !ratio.takes(&json!("2")));
     }
 
     #[test]
