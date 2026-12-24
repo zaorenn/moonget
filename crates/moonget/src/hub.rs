@@ -73,6 +73,8 @@ pub struct Hub {
     /// What happens to a torrent after it has finished: how long it seeds.
     pub seeding: Arc<Seeding>,
     pub guests: crate::guest::Guests,
+    /// When downloads run, and what follows the last one.
+    pub plan: crate::plan::Plan,
     http: Mutex<Vec<HttpJob>>,
     /// HTTP downloads that ended in an earlier run (they have no `Download` any more): shown until cleared.
     ended: Mutex<Vec<EndedJob>>,
@@ -92,7 +94,8 @@ pub struct EndedJob {
 impl Hub {
     pub fn new(token: String, data: PathBuf, downloads: PathBuf, torrent: Arc<Engine>) -> Hub {
         let seeding = Seeding::new(torrent.clone(), &data);
-        let hub = Hub { token, data, downloads, torrent, seeding, guests: Default::default(), http: Mutex::new(Vec::new()), ended: Mutex::new(Vec::new()), next: AtomicU64::new(1) };
+        let plan = crate::plan::Plan::open(&data);
+        let hub = Hub { plan, token, data, downloads, torrent, seeding, guests: Default::default(), http: Mutex::new(Vec::new()), ended: Mutex::new(Vec::new()), next: AtomicU64::new(1) };
         hub.restore();
         hub
     }
@@ -106,8 +109,12 @@ impl Hub {
         let Ok(bytes) = std::fs::read(self.jobs_file()) else { return };
         let Ok(list) = serde_json::from_slice::<Vec<Listed>>(&bytes) else { return };
         let mut top = 0;
-        for l in list {
+        for mut l in list {
             top = top.max(l.gid);
+            // (it may lie in the folder of its kind, not in the one it was asked into)
+            if let Some(own) = l.target.as_deref().and_then(Path::parent) {
+                l.dir = own.to_path_buf();
+            }
             let resumable = l.target.as_deref().map(state_of).filter(|s| s.exists());
             match (l.status.as_str(), resumable) {
                 ("active", Some(state)) => {
@@ -164,12 +171,17 @@ impl Hub {
         }
     }
 
-    pub fn add_http(&self, req: Request) -> u64 {
+    pub fn add_http(&self, mut req: Request) -> u64 {
+        // only what goes to the Downloads folder: a folder that was chosen is meant
+        if self.plan.kept().sort && same_folder(&req.dir, &self.downloads) {
+            req.folder = Some(crate::plan::folder_of);
+        }
         let gid = self.next.fetch_add(1, Ordering::SeqCst);
         let dir = req.dir.clone();
         let download = Download::start(req);
         self.http.lock().unwrap().push(HttpJob { gid, download, dir });
         self.save();
+        self.plan.began();
         gid
     }
 
@@ -220,6 +232,11 @@ impl Hub {
 /// `%LOCALAPPDATA%\MoonGet`, where the program keeps its lists, its torrent session and `rpc.json`.
 pub fn default_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("MoonGet")
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    plain(a) == plain(b)
 }
 
 /// The user's Downloads folder.

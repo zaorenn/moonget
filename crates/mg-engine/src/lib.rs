@@ -34,6 +34,8 @@ pub struct Request {
     pub fallback_url: Option<String>,
     /// The file's SHA-256 when the caller knows it (aria2's `checksum=sha-256=…`): a file that differs fails.
     pub sha256: Option<String>,
+    /// A folder inside `dir` for a file of this name, once it is known (none: `dir` itself).
+    pub folder: Option<fn(&str) -> Option<String>>,
 }
 
 pub const DEFAULT_CONNECTIONS: usize = 8;

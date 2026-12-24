@@ -27,6 +27,10 @@ browser through the extension below, or from a command line.
   **Open with** for `.torrent` files and in **Settings > Default apps**, and takes `magnet:` links when no other program has them;
   it never changes the program you already use for either. `--unregister` removes it all. Everything is for your account only.
 - Progress, pause, resume and cancel are in MoonFiles' **Status Center**; downloads from the browser show up there too.
+- **Hours:** set a start and an end in FoolMoon's Settings (MoonGet) and downloads run only between them; outside they wait and go on by
+  themselves. One started by hand runs at once, and one that could not go on later from where it was is left to finish.
+- **When all is done:** the PC can go to sleep or shut down, once, after the downloads that run now. Windows says so a minute ahead.
+- **Sort by kind:** what goes into the Downloads folder is put into Videos, Music, Pictures, Documents, Archives or Programs.
 - **Seeding:** a torrent that has finished keeps uploading until its limit, as in aria2: `seed-ratio` (default 1.0, 0 for no ratio
   limit) and `seed-time` (minutes, default none; 0 for no seeding at all); when both are set the first one reached ends it. Give them
   with a download (`aria2.addUri`, `aria2.addTorrent`), later for one torrent with `aria2.changeOption`, or for all of them with

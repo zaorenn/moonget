@@ -1,26 +1,36 @@
-//! MoonGet's settings in FoolMoon's Settings (`foolmoon_core::prefs`): how fast all downloads together may go, and how long a finished
-//! torrent goes on seeding. MoonGet has no window of its own to change them in. The seeding limits are kept in `seeding.json` as they
-//! always were, the speed in `settings.json` beside it; what is changed in FoolMoon is a wish carried out here.
+//! MoonGet's settings in FoolMoon's Settings (`foolmoon_core::prefs`): how fast all downloads together may go and when, where files
+//! go, what follows the last one, and how long a finished torrent goes on seeding. MoonGet has no window of its own to change them in. The seeding limits are kept in `seeding.json` as they
+//! always were, the rest in `settings.json` beside it (plan.rs); what is changed in FoolMoon is a wish carried out here.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use foolmoon_core::prefs::{self, Choice, Item, Kind, Page, Sheet};
 use mg_torrent::seeding::Limits;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::hub::Hub;
+use crate::plan::{After, Kept};
 
 const ID: &str = "moonget";
 const MB: u64 = 1024 * 1024;
 const SPEEDS: [u64; 9] = [0, MB / 2, MB, 2 * MB, 5 * MB, 10 * MB, 25 * MB, 50 * MB, 100 * MB];
+/// The hours of a day, and before them "any time".
+const HOURS: [f64; 25] = {
+    let mut h = [-1.0; 25];
+    let mut i = 1;
+    while i < 25 {
+        h[i] = (i - 1) as f64;
+        i += 1;
+    }
+    h
+};
 const RATIOS: [f64; 7] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0];
 /// Minutes; 0 is for "no limit" here (in `seeding.json` that is null, and 0 would end it at once).
 const TIMES: [f64; 7] = [0.0, 30.0, 60.0, 180.0, 720.0, 1440.0, 10080.0];
 
 /// Speaks for MoonGet from now on: its settings are put up, and again after each change.
 pub fn start(hub: &Arc<Hub>) {
-    mg_engine::pace::set_limit(speed_kept(&hub.data));
+    mg_engine::pace::set_limit(hub.plan.kept().speed);
     if !users(hub) {
         return;
     }
@@ -55,7 +65,14 @@ fn take(hub: &Hub) {
         let n = if value.is_null() { item.default.as_f64() } else { value.as_f64() }.unwrap_or(0.0);
         let limits = hub.seeding.defaults();
         match key.as_str() {
-            "speed" => set_speed(&hub.data, n as u64),
+            "speed" => {
+                mg_engine::pace::set_limit(n as u64);
+                hub.plan.set(&hub.data, |k| k.speed = n as u64);
+            }
+            "from" => hub.plan.set(&hub.data, |k| k.from = (n >= 0.0).then_some(n as u8)),
+            "until" => hub.plan.set(&hub.data, |k| k.until = n as u8),
+            "sort" => hub.plan.set(&hub.data, |k| k.sort = value.as_bool().unwrap_or(false)),
+            "after" => hub.plan.set(&hub.data, |k| k.after = serde_json::from_value(value.clone()).unwrap_or_default()),
             "ratio" => hub.seeding.set_limits(Limits { ratio: n, ..limits }),
             "time" => hub.seeding.set_limits(Limits { time_minutes: (n > 0.0).then_some(n), ..limits }),
             _ => {}
@@ -67,23 +84,11 @@ fn take(hub: &Hub) {
     }
 }
 
-fn kept(data: &Path) -> PathBuf {
-    data.join("settings.json")
-}
-fn speed_kept(data: &Path) -> u64 {
-    let v: Option<Value> = std::fs::read(kept(data)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    v.and_then(|v| v["speed"].as_u64()).unwrap_or(0)
-}
-fn set_speed(data: &Path, bytes: u64) {
-    mg_engine::pace::set_limit(bytes);
-    let _ = foolmoon_core::shared::write(&kept(data), &serde_json::to_vec_pretty(&json!({ "speed": bytes })).unwrap_or_default());
-}
-
 fn now(hub: &Hub) -> Sheet {
-    sheet(mg_engine::pace::user_limit(), hub.seeding.defaults(), foolmoon_core::system::turkish())
+    sheet(hub.plan.kept(), hub.seeding.defaults(), foolmoon_core::system::turkish())
 }
 
-fn sheet(speed: u64, limits: Limits, tr: bool) -> Sheet {
+fn sheet(k: Kept, limits: Limits, tr: bool) -> Sheet {
     let t = |en: &str, turkish: &str| if tr { turkish } else { en }.to_string();
     let decimal = |n: f64| if tr { n.to_string().replace('.', ",") } else { n.to_string() };
     let speed_name = |n: f64| match n as u64 {
@@ -98,6 +103,7 @@ fn sheet(speed: u64, limits: Limits, tr: bool) -> Sheet {
         m if m % 60 == 0 => format!("{} {}", m / 60, t(if m == 60 { "hour" } else { "hours" }, "saat")),
         m => format!("{m} {}", t("min", "dk")),
     };
+    let hour_name = |n: f64| if n < 0.0 { t("Any time", "Her zaman") } else { format!("{:02}:00", n as u8) };
     Sheet {
         app: ID.into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -106,9 +112,34 @@ fn sheet(speed: u64, limits: Limits, tr: bool) -> Sheet {
             id: "downloads".into(),
             title: t("Downloads", "İndirmeler"),
             items: vec![
-                choice("speed", &SPEEDS.map(|b| b as f64), speed as f64, 0.0, speed_name, true).named(
+                choice("speed", &SPEEDS.map(|b| b as f64), k.speed as f64, 0.0, speed_name, true).named(
                     t("Most speed", "En yüksek hız"),
                     t("For all downloads together. A focus session may slow them further", "Bütün indirmeler için birlikte. Odak oturumu bunu daha da düşürebilir"),
+                ),
+                choice("from", &HOURS, k.from.map_or(-1.0, f64::from), -1.0, hour_name, false).named(
+                    t("Download from", "İndirme başlangıcı"),
+                    t("Outside these hours downloads wait and go on by themselves. One you start by hand runs at once", "Bu saatlerin dışında indirmeler bekler, saati gelince kendisi devam eder. Elle başlattığın hemen iner"),
+                ),
+                choice("until", &HOURS[1..], f64::from(k.until), 0.0, hour_name, false).named(
+                    t("Download until", "İndirme bitişi"),
+                    t("Counts when a starting hour is set. MoonGet has to be running", "Başlangıç saati seçiliyse geçerli. MoonGet'in açık olması gerekir"),
+                ),
+                Item {
+                    key: "after".into(),
+                    kind: Kind::Choice,
+                    value: json!(k.after),
+                    default: json!(After::Nothing),
+                    choices: [(After::Nothing, t("Do nothing", "Bir şey yapma")), (After::Sleep, t("Put the PC to sleep", "Bilgisayarı uyut")), (After::Off, t("Shut down the PC", "Bilgisayarı kapat"))].into_iter().map(|(a, label)| Choice { value: json!(a), label }).collect(),
+                    words: t("shutdown sleep when finished", "kapat uyut indirme bitince"),
+                    ..Item::default()
+                }
+                .named(
+                    t("When all is done", "Bitince"),
+                    t("Once, after the downloads that run now. Before a shutdown Windows warns you a minute ahead", "Bir kez, şimdiki indirmeler bitince. Kapatmadan bir dakika önce Windows uyarır"),
+                ),
+                Item { key: "sort".into(), kind: Kind::Switch, value: json!(k.sort), default: json!(false), words: t("folder kind type tidy", "klasör tür düzen ayır"), ..Item::default() }.named(
+                    t("Sort by kind", "Türüne göre ayır"),
+                    t("Videos, music, pictures, documents, archives and programs each get a folder in Downloads", "Video, müzik, resim, belge, arşiv ve programlar İndirilenler'de kendi klasörüne gider"),
                 ),
                 choice("ratio", &RATIOS, limits.ratio, Limits::default().ratio, ratio_name, false).named(
                     t("Seed until", "Ne kadar paylaşsın"),
@@ -154,12 +185,14 @@ fn choice(key: &str, offered: &[f64], is: f64, fresh: f64, name: impl Fn(f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn every_value_is_one_of_its_own_choices() {
         for tr in [false, true] {
             for (speed, ratio, time) in [(0, 1.0, None), (700 * 1024, 1.25, Some(45.0)), (3 * MB, 0.0, Some(4320.0))] {
-                let s = sheet(speed, Limits { ratio, time_minutes: time }, tr);
+                let k = Kept { speed, from: time.map(|_| 23), until: 7, after: After::Off, sort: true };
+                let s = sheet(k, Limits { ratio, time_minutes: time }, tr);
                 for item in &s.pages[0].items {
                     assert!(item.takes(&item.value), "{item:?}");
                     assert!(item.takes(&Value::Null), "{} can go back", item.key);
@@ -170,21 +203,11 @@ mod tests {
                 }
             }
         }
-        let s = sheet(700 * 1024, Limits::default(), true);
+        let s = sheet(Kept { speed: 700 * 1024, ..Kept::default() }, Limits::default(), true);
         assert_eq!(s.item("speed").unwrap().choices[2].label, "700 KB/sn");
         assert_eq!(s.item("ratio").unwrap().choices[1].label, "0,5×");
+        assert_eq!(s.item("from").unwrap().choices[2].label, "01:00");
+        assert!(s.item("after").unwrap().takes(&json!("off")) && !s.item("until").unwrap().takes(&json!(-1.0)));
         assert_eq!(s.item("time").unwrap().choices[6].label, "7 gün");
-    }
-
-    #[test]
-    fn the_speed_is_kept() {
-        let dir = std::env::temp_dir().join(format!("moonget-sheet-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(speed_kept(&dir), 0);
-        set_speed(&dir, 5 * MB);
-        assert_eq!(speed_kept(&dir), 5 * MB);
-        assert_eq!(mg_engine::pace::user_limit(), 5 * MB);
-        set_speed(&dir, 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

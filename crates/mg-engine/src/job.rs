@@ -397,7 +397,16 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
         (_, Some(n)) => names::safe(n),
         _ => names::safe(probe.name.as_deref().unwrap_or("download")),
     };
-    let target = if same { req.dir.join(&name) } else { names::free_path(&req.dir, &name, |p| p.exists() || part_of(p).exists()) };
+    let dir = match (&shared.book.lock().unwrap().target, req.folder.and_then(|f| f(&name))) {
+        // it goes on where it is
+        (Some(t), _) if same => t.parent().unwrap_or(&req.dir).to_path_buf(),
+        (_, Some(own)) if !same => {
+            let own = req.dir.join(names::safe(&own));
+            if std::fs::create_dir_all(&own).is_ok() { own } else { req.dir.clone() }
+        }
+        _ => req.dir.clone(),
+    };
+    let target = if same { dir.join(&name) } else { names::free_path(&dir, &name, |p| p.exists() || part_of(p).exists()) };
     let file = match OpenOptions::new().create(true).write(true).truncate(!same).open(part_of(&target)) {
         Ok(f) => Arc::new(f),
         Err(e) => return Phase::Failed(format!("{}: {e}", part_of(&target).display())),

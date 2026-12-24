@@ -18,6 +18,7 @@ mod host;
 mod hub;
 mod launch;
 mod register;
+mod plan;
 mod report;
 mod rpc;
 mod sheet;
@@ -161,6 +162,8 @@ fn serve(args: &[String]) {
 
         // how fast, and how long to seed: set in FoolMoon's Settings
         sheet::start(&hub);
+        // the hours downloads run in, and what happens when the last is done
+        plan::start(&hub, !hub.data.starts_with(std::env::temp_dir()) && std::env::var_os("FOOLMOON_SHARED").is_none());
 
         // the list on the disk follows the downloads while they run
         let saver = hub.clone();

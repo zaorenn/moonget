@@ -112,6 +112,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
                 let seed = Overrides::from_options(options).map_err(bad)?;
                 let key = hub.torrent.add(AddSource::Url(uri));
                 hub.seeding.note_pending(key, seed);
+                hub.plan.began();
                 return Ok(json!(gid_text(ADDING | key)));
             }
             if !(uri.starts_with("http://") || uri.starts_with("https://")) {
@@ -137,7 +138,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let sha256 = opt_str(options, "checksum").and_then(|c| c.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("sha-256")).map(|(_, v)| v.to_string()));
             // MoonGet's own: where the browser's download had got to, tried once when the link itself is refused
             let fallback_url = opt_str(options, "hd-fallback-uri").filter(|u| u.starts_with("http://") || u.starts_with("https://"));
-            let gid = hub.add_http(Request { url: uri, dir, name: opt_str(options, "out"), referer: opt_str(options, "referer"), cookie, user_agent, connections, sha256, fallback_url });
+            let gid = hub.add_http(Request { url: uri, dir, name: opt_str(options, "out"), referer: opt_str(options, "referer"), cookie, user_agent, connections, sha256, fallback_url, folder: None });
             Ok(json!(gid_text(gid)))
         }
         "aria2.addTorrent" => {
@@ -148,6 +149,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let seed = Overrides::from_options(params.get(2).unwrap_or(&empty)).map_err(bad)?;
             let key = hub.torrent.add(AddSource::Bytes { name: "torrent".into(), data: data.into() });
             hub.seeding.note_pending(key, seed);
+            hub.plan.began();
             Ok(json!(gid_text(ADDING | key)))
         }
         "aria2.tellStatus" => status_of(hub, param_gid(params, 0)?).ok_or_else(|| bad("no such download")),
@@ -157,6 +159,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
         "aria2.tellStopped" => Ok(window(all(hub).into_iter().filter(|s| matches!(s["status"].as_str(), Some("complete" | "error" | "removed"))).collect(), params)),
         "aria2.pause" | "aria2.forcePause" => {
             let gid = param_gid(params, 0)?;
+            hub.plan.paused(&crate::plan::id(hub, gid));
             match hub::named(gid) {
                 Named::Http(g) => hub.http(g).ok_or_else(|| bad("no such download"))?.pause(),
                 Named::Guest(g) => asked(hub, g, "pause")?,
