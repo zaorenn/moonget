@@ -105,3 +105,16 @@ mod win {
         }
     }
 }
+
+/// Whether Windows speaks Turkish to this user: an app that has only English words of its own gives the family's pages Turkish ones.
+pub fn turkish() -> bool {
+    #[cfg(windows)]
+    {
+        // the lower ten bits are the language, the rest its country
+        (unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }) & 0x3ff == 0x1f
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("LANG").is_ok_and(|l| l.starts_with("tr"))
+    }
+}

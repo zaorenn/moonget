@@ -20,6 +20,7 @@ mod launch;
 mod register;
 mod report;
 mod rpc;
+mod sheet;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -157,6 +158,9 @@ fn serve(args: &[String]) {
             Ok(w) => std::mem::forget(w), // for as long as MoonGet runs
             Err(e) => eprintln!("focus sessions are not followed: {e}"),
         }
+
+        // how fast, and how long to seed: set in FoolMoon's Settings
+        sheet::start(&hub);
 
         // the list on the disk follows the downloads while they run
         let saver = hub.clone();

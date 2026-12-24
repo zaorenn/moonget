@@ -34,6 +34,7 @@ browser through the extension below, or from a command line.
   `"hdSeeding": true` (and `"seeder": "true"`, `"uploadLength"`); once its limit is reached, or when you pause or remove it, it is
   `"complete"`. A torrent stopped by its limit stays stopped after a restart until you start it again. The ratio counts what has gone
   out since the program started.
+- **Its settings are in FoolMoon too**: Settings > Apps changes them from there, at once while it runs and at its next start otherwise.
 - **Watch** a video from a torrent while it downloads: it plays in Peek from the parts already there.
 
 ## The browser extension (Chrome and Edge)
@@ -134,6 +135,7 @@ copyright of that work stays with its author. [NOTICE](NOTICE) says what changed
 Windows için, Rust ile yazılmış bir indirme yöneticisi. FoolMoon'un parçası.
 
 - **Bir dosya, birçok bağlantı.** Dörtle başlar, hız arttıkça on altıya kadar çıkar; duraklatılır, bilgisayar yeniden başlasa da kaldığı yerden sürer.
+- **Ayarları FoolMoon'da da var**: Ayarlar > Uygulamalar'dan değişir; uygulama açıksa hemen, kapalıysa bir sonraki açılışında uygulanır.
 - **Torrent ve magnet**: hangi dosyaları istediğini sorar.
 - **İnerken izle:** torrentteki video, inen parçalardan Peek'te oynar.
 - **Güvenli:** site bir SHA-256 verdiyse dosya onunla karşılaştırılır, inen dosya Windows'un "internetten geldi" işaretini taşır.

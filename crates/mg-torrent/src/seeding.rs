@@ -167,6 +167,13 @@ impl Seeding {
         self.save(&st);
     }
 
+    /// The defaults as a whole, no time limit among them (which `Overrides` cannot say).
+    pub fn set_limits(&self, limits: Limits) {
+        let mut st = self.state.lock().unwrap();
+        st.saved.defaults = limits;
+        self.save(&st);
+    }
+
     /// Gives one torrent limits of its own.
     pub fn set_for(&self, hash: &str, o: Overrides) {
         if o.is_empty() {

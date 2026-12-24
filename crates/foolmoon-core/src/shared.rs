@@ -149,12 +149,17 @@ impl Drop for Watch {
 }
 
 #[cfg(windows)]
-pub fn watch(names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
+pub fn watch(names: &[&str], changed: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
+    watch_in(&dir(), names, changed)
+}
+
+/// The same for files in another folder.
+#[cfg(windows)]
+pub fn watch_in(dir: &Path, names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
     use windows_sys::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, WaitForSingleObject, INFINITE};
-    let dir = dir();
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     // a program with a look of its own hears of it as of `theme.json`
     let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     let mut files: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
@@ -200,6 +205,11 @@ pub fn watch(names: &[&str], mut changed: impl FnMut(&str) + Send + 'static) -> 
 
 #[cfg(not(windows))]
 pub fn watch(_: &[&str], _: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(windows))]
+pub fn watch_in(_: &Path, _: &[&str], _: impl FnMut(&str) + Send + 'static) -> io::Result<Watch> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

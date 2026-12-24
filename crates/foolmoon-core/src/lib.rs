@@ -7,6 +7,7 @@
 //! * [`call`]: one word to another app, "show" or "quit", without waiting for an answer.
 //! * [`pipe`]: one app asking another, with a limit on how long either may take.
 //! * `mesh` and `zip` (feature "mesh"): pictures of 3D models, and the list inside an archive.
+//! * [`prefs`]: every app's settings in the launcher, with the app as the only writer of its own.
 //! * [`paint`]: the look painted into plain pixels, for what has to be on the screen at once.
 //! * [`system`]: one window per app, the battery being saved, and what a process really uses.
 //! * [`focus`]: the kind of focus session running (Akıllı Odak), and what each app does for it.
@@ -23,6 +24,7 @@ pub mod shelf;
 pub mod mesh;
 pub mod paint;
 pub mod pipe;
+pub mod prefs;
 pub mod shared;
 pub mod system;
 pub mod theme;

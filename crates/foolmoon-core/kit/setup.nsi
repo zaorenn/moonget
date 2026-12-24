@@ -332,6 +332,14 @@ Section
   SetOverwrite try
   File /r "${PAYLOAD}\*"
   ${If} ${Errors}
+    ; closed a moment ago and already started again (by the guard of a session, by the user): its files were held while they were
+    ; written. What is held steps aside, whoever holds it, and all of it is written once more.
+    Call SetAside
+    !insertmacro EACH files AWAY
+    ClearErrors
+    File /r "${PAYLOAD}\*"
+  ${EndIf}
+  ${If} ${Errors}
     SetErrorLevel 7
     Abort
   ${EndIf}

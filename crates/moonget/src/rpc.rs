@@ -232,6 +232,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
         "aria2.changeGlobalOption" => {
             let options = params.first().unwrap_or(&empty);
             hub.seeding.set_defaults(Overrides::from_options(options).map_err(bad)?);
+            crate::sheet::show(hub);
             Ok(json!("OK"))
         }
         "aria2.getGlobalOption" => Ok(seed_options(hub.seeding.defaults())),
