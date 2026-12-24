@@ -11,11 +11,13 @@
 //! * [`paint`]: the look painted into plain pixels, for what has to be on the screen at once.
 //! * [`system`]: one window per app, the battery being saved, and what a process really uses.
 //! * [`focus`]: the kind of focus session running (Akıllı Odak), and what each app does for it.
+//! * [`done`]: something long is over in an app nobody was looking at.
 //! * [`shelf`]: the family's one shelf (Evrensel Raf): files, text and links put aside for a moment.
 //! * [`handoff`]: what each app was last doing, for the notch's "go on with it" (Ay Akışı).
 
 pub mod apps;
 pub mod call;
+pub mod done;
 pub mod focus;
 pub mod handoff;
 pub mod recent;
