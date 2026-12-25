@@ -1,0 +1,3 @@
+[env]
+# programs started by cargo (the tests) listen on this PC only, see crates/mg-torrent/src/engine.rs
+MOONGET_THIS_PC_ONLY = "1"

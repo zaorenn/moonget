@@ -332,6 +332,12 @@ pub mod axum {
 
 impl MaybeDualstackSocket<tokio::net::UdpSocket> {
     pub fn bind_udp(addr: SocketAddr, opts: BindOpts) -> crate::Result<Self> {
+        // MoonGet: its tests are heard on this PC only (.cargo/config.toml), so Windows does not ask about its firewall
+        let addr = if addr.ip().is_unspecified() && std::env::var_os("MOONGET_THIS_PC_ONLY").is_some() {
+            SocketAddr::from(([127, 0, 0, 1], addr.port()))
+        } else {
+            addr
+        };
         let sock = MaybeDualstackSocket::bind(addr, opts, true)?;
 
         debug!(addr=?sock.bind_addr(), requested_addr=?addr, dualstack = sock.is_dualstack(), "listening on UDP");

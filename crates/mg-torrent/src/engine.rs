@@ -282,6 +282,9 @@ impl Engine {
             std::fs::create_dir_all(&root)
                 .with_context(|| format!("pencere klasörü oluşturulamadı: {root:?}"))?;
         }
+        // For the tests (.cargo/config.toml sets it): heard on this PC only. Anything wider makes Windows ask about its firewall for every
+        // freshly built test program.
+        let own = std::env::var_os("MOONGET_THIS_PC_ONLY").is_some();
         let make_opts = |port: u16| SessionOptions {
             // Pencere kipinde fastresume KAPALI: pencere silmeleri have-bitfield'ını bayatlatır; geri
             // yüklenen torrent ilk doğrulamadan (parça dosyalarını hash'leyerek) geçer.
@@ -293,14 +296,15 @@ impl Engine {
                 .then(|| WindowStorageFactory::new(window.clone()).boxed()),
             listen: Some(ListenerOptions {
                 mode: ListenerMode::TcpAndUtp,
-                listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
-                enable_upnp_port_forwarding: true,
+                listen_addr: if own { SocketAddr::from(([127, 0, 0, 1], port)) } else { SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)) },
+                enable_upnp_port_forwarding: !own,
                 ..Default::default()
             }),
             client_name_and_version: Some(format!("torwatch {}", env!("CARGO_PKG_VERSION"))),
             // the DHT's state in this engine's own data folder: the library's default is one file for every program on the PC, and a
             // second engine (a portable copy beside the installed one, a test while it runs) failed to start on it
-            dht: Some(librqbit::DhtSessionConfig {
+            disable_local_service_discovery: own,
+            dht: (!own).then(|| librqbit::DhtSessionConfig {
                 persistence: Some(librqbit::dht::DhtPersistenceConfig { config_filename: Some(data_dir.join("dht.json")), ..Default::default() }),
                 ..Default::default()
             }),
