@@ -53,6 +53,8 @@ pub struct EngineConfig {
     pub default_download_dir: PathBuf,
     pub storage: StorageMode,
     pub listen_port: u16,
+    /// The router is asked to let others in on that port (only when the user said so).
+    pub open_router: bool,
 }
 
 /// `/api/state` yanıtına eklenecek platforma özgü alanlar (ör. harici oynatıcılar).
@@ -297,7 +299,7 @@ impl Engine {
             listen: Some(ListenerOptions {
                 mode: ListenerMode::TcpAndUtp,
                 listen_addr: if own { SocketAddr::from(([127, 0, 0, 1], port)) } else { SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)) },
-                enable_upnp_port_forwarding: !own,
+                enable_upnp_port_forwarding: !own && cfg.open_router,
                 ..Default::default()
             }),
             client_name_and_version: Some(format!("torwatch {}", env!("CARGO_PKG_VERSION"))),
@@ -507,6 +509,11 @@ impl Engine {
 
     /// Ekleme arka planda sürer: magnet'te meta veri birkaç saniye ile dakikalar arası sürebilir.
     pub fn add(self: &Arc<Self>, source: AddSource) -> u64 {
+        self.add_to(source, None)
+    }
+
+    /// The same, into a folder of its own choice.
+    pub fn add_to(self: &Arc<Self>, source: AddSource, dir: Option<PathBuf>) -> u64 {
         let key = self.pending_seq.fetch_add(1, Ordering::Relaxed);
         self.pending.lock().unwrap().push(Pending {
             key,
@@ -518,7 +525,7 @@ impl Engine {
         });
         let this = self.clone();
         tokio::spawn(async move {
-            let res = this.add_inner(key, source.clone()).await;
+            let res = this.add_inner(key, source.clone(), dir).await;
             let mut list = this.pending.lock().unwrap();
             match res {
                 Ok(id) => {
@@ -540,7 +547,7 @@ impl Engine {
         key
     }
 
-    async fn add_inner(&self, key: u64, source: AddSource) -> anyhow::Result<usize> {
+    async fn add_inner(&self, key: u64, source: AddSource, dir: Option<PathBuf>) -> anyhow::Result<usize> {
         let listing = self
             .session
             .add_torrent(
@@ -577,7 +584,7 @@ impl Engine {
             suggested
         };
 
-        self.add_managed(torrent_bytes, only_files, seen_peers).await
+        self.add_managed_to(torrent_bytes, only_files, seen_peers, dir).await
     }
 
     /// Meta verisi hazır torrent'i oturuma ekler. Window kipinde duraklatılmış eklenir, pencere
@@ -589,6 +596,10 @@ impl Engine {
         only_files: Option<Vec<usize>>,
         initial_peers: Vec<SocketAddr>,
     ) -> anyhow::Result<usize> {
+        self.add_managed_to(torrent_bytes, only_files, initial_peers, None).await
+    }
+
+    async fn add_managed_to(&self, torrent_bytes: Bytes, only_files: Option<Vec<usize>>, initial_peers: Vec<SocketAddr>, dir: Option<PathBuf>) -> anyhow::Result<usize> {
         let window = self.storage == StorageMode::Window;
         let res = self
             .session
@@ -599,6 +610,7 @@ impl Engine {
                     overwrite: true,
                     initial_peers: (!initial_peers.is_empty()).then_some(initial_peers),
                     paused: window,
+                    base_folder: dir.map(|d| d.to_string_lossy().into_owned()),
                     ..Default::default()
                 }),
             )

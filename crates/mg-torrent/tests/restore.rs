@@ -357,6 +357,7 @@ async fn disk_mode_unavailable_download_dir_falls_back_without_persisting() {
         default_download_dir: data.path().join("downloads"),
         storage: StorageMode::Disk,
         listen_port: 0,
+        open_router: false,
     };
     let engine = Engine::start(cfg, Arc::new(|_| {})).await.expect("engine start");
     assert_eq!(engine.settings().download_dir, data.path().join("downloads"));

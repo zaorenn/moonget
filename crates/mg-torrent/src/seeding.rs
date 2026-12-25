@@ -5,8 +5,8 @@
 //!   `seed-time`   seed for this many minutes after the download finished (default: no time limit; 0 means do not seed at all)
 //!
 //! When both limits are in force, whichever is reached first ends the seeding. A torrent whose limit was reached is paused (it
-//! then reads as complete) and stays paused after a restart, until the user starts it again, which gives it a fresh turn. The
-//! ratio counts what this run of the program has uploaded: librqbit's counters start again with the program.
+//! then reads as complete) and stays paused after a restart, until the user starts it again, which gives it a fresh turn. What
+//! earlier runs of the program have uploaded, and for how long, counts too (librqbit's own counters start again with the program).
 //!
 //! The limits are the defaults set for the program (`aria2.changeGlobalOption`) unless a torrent has its own (`aria2.addUri`,
 //! `aria2.addTorrent`, `aria2.changeOption`). They are kept in `seeding.json` in the data folder.
@@ -106,6 +106,16 @@ struct Saved {
     per: HashMap<String, Overrides>,
     #[serde(default)]
     stopped: HashSet<String>,
+    /// What each has shared so far, runs before this one included.
+    #[serde(default)]
+    spent: HashMap<String, Spent>,
+}
+
+/// Bytes sent and seconds seeded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Spent {
+    up: u64,
+    secs: f64,
 }
 
 #[derive(Default)]
@@ -113,8 +123,9 @@ struct State {
     saved: Saved,
     /// Options given with an addition that is still becoming a torrent (by the addition's key).
     pending: HashMap<u64, Overrides>,
-    /// Since when each torrent has been seeding in this run.
-    since: HashMap<String, Instant>,
+    /// When each torrent was last seen seeding in this run, and what it had uploaded then.
+    since: HashMap<String, (Instant, u64)>,
+    saved_at: Option<Instant>,
 }
 
 pub struct Seeding {
@@ -195,7 +206,7 @@ impl Seeding {
     /// A torrent that was removed takes its limits with it.
     pub fn forget(&self, hash: &str) {
         let mut st = self.state.lock().unwrap();
-        let changed = st.saved.per.remove(hash).is_some() | st.saved.stopped.remove(hash);
+        let changed = st.saved.per.remove(hash).is_some() | st.saved.stopped.remove(hash) | st.saved.spent.remove(hash).is_some();
         st.since.remove(hash);
         if changed {
             self.save(&st);
@@ -205,8 +216,12 @@ impl Seeding {
     /// The user starts a torrent whose seeding had ended: it gets a fresh turn.
     pub fn resume(&self, hash: &str) {
         let mut st = self.state.lock().unwrap();
-        st.since.remove(hash);
         if st.saved.stopped.remove(hash) {
+            // (counted from what it has uploaded by now)
+            st.saved.spent.remove(hash);
+            if let Some(s) = st.since.get_mut(hash) {
+                s.0 = Instant::now();
+            }
             self.save(&st);
         }
     }
@@ -247,24 +262,39 @@ impl Seeding {
                         stop.push((v.id, hash.clone()));
                         continue;
                     }
-                    let since = *st.since.entry(hash.clone()).or_insert_with(Instant::now);
-                    if reached(&limits, v.uploaded, v.total_bytes, since.elapsed()).is_some() {
+                    // (the first look at a torrent of this run counts what it uploaded while it downloaded, once)
+                    let (at, up) = st.since.insert(hash.clone(), (Instant::now(), v.uploaded)).unwrap_or((Instant::now(), 0));
+                    let spent = st.saved.spent.entry(hash.clone()).or_default();
+                    spent.up += v.uploaded.saturating_sub(up);
+                    spent.secs += at.elapsed().as_secs_f64();
+                    let spent = *spent;
+                    if reached(&limits, spent.up, v.total_bytes, Duration::from_secs_f64(spent.secs)).is_some() {
                         stop.push((v.id, hash.clone()));
                     }
                 } else {
-                    st.since.remove(hash);
+                    // (paused: the time stands still, what was uploaded is known)
+                    if let Some(s) = st.since.get_mut(hash) {
+                        s.0 = Instant::now();
+                    }
                     if !v.finished && st.saved.stopped.remove(hash) {
                         // downloading again (more files chosen): a new turn when it is finished
+                        st.saved.spent.remove(hash);
                         self.save(&st);
                     }
                 }
+            }
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            if !st.since.is_empty() && st.saved_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                st.saved_at = Some(Instant::now());
+                self.save(&st);
             }
         }
         for (id, hash) in stop {
             // (the engine remembers a pause, so the torrent is not running again for a moment after a restart)
             let _ = self.engine.pause_torrent(id).await;
             let mut st = self.state.lock().unwrap();
-            st.since.remove(&hash);
             if st.saved.stopped.insert(hash) {
                 self.save(&st);
             }

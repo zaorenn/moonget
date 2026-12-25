@@ -269,6 +269,9 @@ pub struct AddTorrentOptions {
     pub list_only: bool,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
+    /// (MoonGet) The folder this torrent goes under, as the session's default one would be: more than one file still gets a
+    /// sub-folder of the torrent's name.
+    pub base_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
     /// By default, multi-torrent files are downloaded to a sub-folder.
     pub sub_folder: Option<String>,
@@ -1313,8 +1316,9 @@ impl Session {
             opts.list_only,
         )?;
 
+        let base = opts.base_folder.map_or_else(|| self.output_folder.clone(), PathBuf::from);
         let output_folder = match (opts.output_folder, opts.sub_folder) {
-            (None, None) => self.output_folder.join(
+            (None, None) => base.join(
                 self.get_default_subfolder_for_torrent(&metadata.info, name.as_deref())?
                     .unwrap_or_default(),
             ),
@@ -1322,7 +1326,7 @@ impl Session {
             (Some(_), Some(_)) => {
                 bail!("you can't provide both output_folder and sub_folder")
             }
-            (None, Some(s)) => self.output_folder.join(s),
+            (None, Some(s)) => base.join(s),
         };
 
         if opts.list_only {

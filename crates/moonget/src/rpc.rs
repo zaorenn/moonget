@@ -110,7 +110,7 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let dir = opt_str(options, "dir").map(PathBuf::from).unwrap_or_else(|| hub.downloads.clone());
             if uri.to_ascii_lowercase().starts_with("magnet:") {
                 let seed = Overrides::from_options(options).map_err(bad)?;
-                let key = hub.torrent.add(AddSource::Url(uri));
+                let key = hub.torrent.add_to(AddSource::Url(uri), Some(dir));
                 hub.seeding.note_pending(key, seed);
                 hub.plan.began();
                 return Ok(json!(gid_text(ADDING | key)));
@@ -138,7 +138,9 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let sha256 = opt_str(options, "checksum").and_then(|c| c.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("sha-256")).map(|(_, v)| v.to_string()));
             // MoonGet's own: where the browser's download had got to, tried once when the link itself is refused
             let fallback_url = opt_str(options, "hd-fallback-uri").filter(|u| u.starts_with("http://") || u.starts_with("https://"));
-            let gid = hub.add_http(Request { url: uri, dir, name: opt_str(options, "out"), referer: opt_str(options, "referer"), cookie, user_agent, connections, sha256, fallback_url, folder: None });
+            // (from a private window: it is in no list once MoonGet ends)
+            let private = options.get("hd-private").is_some_and(|v| v == true || v == "true");
+            let gid = hub.add_http(Request { url: uri, dir, name: opt_str(options, "out"), referer: opt_str(options, "referer"), cookie, user_agent, connections, sha256, fallback_url, ..Default::default() }, private);
             Ok(json!(gid_text(gid)))
         }
         "aria2.addTorrent" => {
@@ -147,7 +149,8 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
             let data = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| bad(format!("not base64: {e}")))?;
             // aria2's addTorrent(torrent, [uris], options)
             let seed = Overrides::from_options(params.get(2).unwrap_or(&empty)).map_err(bad)?;
-            let key = hub.torrent.add(AddSource::Bytes { name: "torrent".into(), data: data.into() });
+            let dir = params.get(2).and_then(|o| opt_str(o, "dir")).map(PathBuf::from).unwrap_or_else(|| hub.downloads.clone());
+            let key = hub.torrent.add_to(AddSource::Bytes { name: "torrent".into(), data: data.into() }, Some(dir));
             hub.seeding.note_pending(key, seed);
             hub.plan.began();
             Ok(json!(gid_text(ADDING | key)))
@@ -340,9 +343,9 @@ fn window(list: Vec<Value>, params: &[Value]) -> Value {
 
 /// Every download, as tellStatus answers.
 pub(crate) fn all(hub: &Hub) -> Vec<Value> {
-    let mut out: Vec<Value> = hub.http_jobs().into_iter().map(|(gid, d, dir)| http_status(gid, &d.status(), &d.url(), &dir, d.target())).collect();
+    let mut out: Vec<Value> = hub.http_jobs().into_iter().map(|(gid, d, dir)| http(hub, gid, &d, &dir)).collect();
     for e in hub.ended() {
-        let s = mg_engine::Status { phase: e.phase.clone(), name: e.target.as_ref().and_then(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned()), total: None, done: 0, speed: 0, connections: 0, resumable: false, segments: Vec::new() };
+        let s = mg_engine::Status { phase: e.phase.clone(), name: e.target.as_ref().and_then(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned()), total: None, done: 0, speed: 0, connections: 0, waiting: false, resumable: false, segments: Vec::new() };
         out.push(http_status(e.gid, &s, &e.url, &e.dir, e.target.clone()));
     }
     for t in hub.torrent.list() {
@@ -366,7 +369,7 @@ fn with_map(hub: &Hub, id: usize, mut v: Value) -> Value {
 fn status_of(hub: &Hub, gid: u64) -> Option<Value> {
     match hub::named(gid) {
         Named::Http(g) => match hub.http(g) {
-            Some(d) => Some(http_status(g, &d.status(), &d.url(), &hub.http_dir(g).unwrap_or_default(), d.target())),
+            Some(d) => Some(http(hub, g, &d, &hub.http_dir(g).unwrap_or_default())),
             None => all(hub).into_iter().find(|s| s["gid"] == gid_text(g)),
         },
         Named::Guest(_) => hub.guests.all().into_iter().find(|s| s["gid"] == gid_text(gid)),
@@ -377,6 +380,14 @@ fn status_of(hub: &Hub, gid: u64) -> Option<Value> {
             None => hub.torrent.pending().into_iter().find(|p| p.key == key).map(|p| adding_status(&p)),
         },
     }
+}
+
+fn http(hub: &Hub, gid: u64, d: &mg_engine::Download, dir: &std::path::Path) -> Value {
+    let mut v = http_status(gid, &d.status(), &d.url(), dir, d.target());
+    if hub.is_private(gid) {
+        v["hdPrivate"] = json!(true);
+    }
+    v
 }
 
 fn http_status(gid: u64, s: &mg_engine::Status, url: &str, dir: &std::path::Path, target: Option<PathBuf>) -> Value {
@@ -405,6 +416,8 @@ fn http_status(gid: u64, s: &mg_engine::Status, url: &str, dir: &std::path::Path
         "files": [{ "index": "1", "path": path, "length": total.to_string(), "completedLength": s.done.to_string(), "selected": "true", "uris": [{ "uri": url, "status": "used" }] }],
         "hdKind": "http",
         "hdResumable": s.resumable,
+        // nothing comes just now: it waits for the network and goes on by itself
+        "hdWaiting": s.waiting,
         // the pieces, each [start, end, written, a connection on it]: the progress bar's segments (at most 64; more are merged)
         "hdSegments": segments_json(&s.segments),
     })

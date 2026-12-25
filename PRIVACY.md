@@ -39,7 +39,9 @@ holds no addresses beyond the site's name and no cookies, and an older entry goe
 
 It downloads the file from the server the address names, sending the cookies and the referrer only to that server (cookies are
 never sent on to another site, also not when a download redirects to one). It keeps the address and the file's progress on your
-computer so that a download can be paused and resumed. It contacts no server of ours.
+computer so that a download can be paused and resumed; the cookies of an unfinished download are kept with it, encrypted for your
+Windows account. A private window's download is written down nowhere, and an unfinished one is removed when MoonGet ends. It contacts
+no server of ours.
 
 ## Changes and contact
 

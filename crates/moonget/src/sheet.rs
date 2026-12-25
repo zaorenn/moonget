@@ -72,6 +72,7 @@ fn take(hub: &Hub) {
             "from" => hub.plan.set(&hub.data, |k| k.from = (n >= 0.0).then_some(n as u8)),
             "until" => hub.plan.set(&hub.data, |k| k.until = n as u8),
             "sort" => hub.plan.set(&hub.data, |k| k.sort = value.as_bool().unwrap_or(false)),
+            "router" => hub.plan.set(&hub.data, |k| k.router = value.as_bool().unwrap_or(false)),
             "after" => hub.plan.set(&hub.data, |k| k.after = serde_json::from_value(value.clone()).unwrap_or_default()),
             "ratio" => hub.seeding.set_limits(Limits { ratio: n, ..limits }),
             "time" => hub.seeding.set_limits(Limits { time_minutes: (n > 0.0).then_some(n), ..limits }),
@@ -149,6 +150,10 @@ fn sheet(k: Kept, limits: Limits, tr: bool) -> Sheet {
                     t("Seed for at most", "En çok ne süre paylaşsın"),
                     t("Whichever limit is reached first ends it", "Hangi sınıra önce ulaşılırsa orada biter"),
                 ),
+                Item { key: "router".into(), kind: Kind::Switch, value: json!(k.router), default: json!(false), words: t("upnp port modem peers", "upnp port modem bağlantı"), ..Item::default() }.named(
+                    t("Open a port on the router", "Modemde kapı aç"),
+                    t("More people can reach you, so torrents may get faster. Counts from MoonGet's next start", "Sana daha çok kişi ulaşabilir, torrentler hızlanabilir. MoonGet bir daha açıldığında geçerli olur"),
+                ),
             ],
             ..Page::default()
         }],
@@ -191,7 +196,7 @@ mod tests {
     fn every_value_is_one_of_its_own_choices() {
         for tr in [false, true] {
             for (speed, ratio, time) in [(0, 1.0, None), (700 * 1024, 1.25, Some(45.0)), (3 * MB, 0.0, Some(4320.0))] {
-                let k = Kept { speed, from: time.map(|_| 23), until: 7, after: After::Off, sort: true };
+                let k = Kept { speed, from: time.map(|_| 23), until: 7, after: After::Off, sort: true, router: true };
                 let s = sheet(k, Limits { ratio, time_minutes: time }, tr);
                 for item in &s.pages[0].items {
                     assert!(item.takes(&item.value), "{item:?}");

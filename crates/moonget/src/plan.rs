@@ -33,6 +33,8 @@ pub struct Kept {
     pub after: After,
     /// Files that go into the Downloads folder are put into one for their kind.
     pub sort: bool,
+    /// The router is asked to let other peers in (torrents); counts from the next start.
+    pub router: bool,
 }
 
 /// How long before the PC is shut down: Windows says so meanwhile, and it can be called off.
@@ -441,7 +443,7 @@ mod tests {
         assert_eq!(kept_in(&dir), Kept { speed: 1 << 20, ..Kept::default() });
         let p = Plan::open(&dir);
         p.set(&dir, |k| (k.from, k.until, k.after, k.sort) = (Some(1), 7, After::Off, true));
-        assert_eq!(kept_in(&dir), Kept { speed: 1 << 20, from: Some(1), until: 7, after: After::Off, sort: true });
+        assert_eq!(kept_in(&dir), Kept { speed: 1 << 20, from: Some(1), until: 7, after: After::Off, sort: true, router: false });
         std::fs::write(kept_file(&dir), r#"{"from": 99, "until": 200}"#).unwrap();
         assert_eq!(kept_in(&dir), Kept { until: 8, ..Kept::default() });
         let _ = std::fs::remove_dir_all(&dir);

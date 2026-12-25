@@ -12,6 +12,7 @@
 //! that terminal's console (see `console`), so the command line works as before.
 #![windows_subsystem = "windows"]
 
+mod alone;
 mod console;
 mod guest;
 mod host;
@@ -21,6 +22,7 @@ mod register;
 mod plan;
 mod report;
 mod rpc;
+mod seal;
 mod sheet;
 
 use std::path::PathBuf;
@@ -28,7 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Request as HttpRequest, State};
+use axum::extract::{DefaultBodyLimit, Request as HttpRequest, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -108,12 +110,19 @@ fn serve(args: &[String]) {
         eprintln!("{}: {e}", data.display());
         std::process::exit(1);
     }
+    // one for each user: an app that started another one is shown to the one that runs
+    let Some(alone) = alone::take(&data) else {
+        alone::point(&data);
+        eprintln!("MoonGet runs already");
+        return;
+    };
     // one of the FoolMoon apps: MoonFiles finds it (and the launcher lists it) through the shared apps.json
     let _ = foolmoon_core::apps::register("moonget", "MoonGet", env!("CARGO_PKG_VERSION"), "");
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     rt.block_on(async move {
+        let _alone = alone;
         let engine = match Engine::start(
-            EngineConfig { data_dir: data.join("torrent"), default_download_dir: downloads.clone(), storage: StorageMode::Disk, listen_port: 6891 },
+            EngineConfig { data_dir: data.join("torrent"), default_download_dir: downloads.clone(), storage: StorageMode::Disk, listen_port: 6891, open_router: plan::kept_in(&data).router },
             Arc::new(|_| {}),
         )
         .await
@@ -175,7 +184,8 @@ fn serve(args: &[String]) {
         });
 
         let app = Router::new()
-            .route("/jsonrpc", post(jsonrpc))
+            // (a torrent of many files is several MB, and a third more as text)
+            .route("/jsonrpc", post(jsonrpc).layer(DefaultBodyLimit::max(96 << 20)))
             .with_state(hub.clone())
             .merge(mg_torrent::server::router(engine))
             .layer(middleware::from_fn_with_state((hub.clone(), port), guard));
@@ -204,6 +214,8 @@ fn write_rpc_file(data: &std::path::Path, port: u16, token: &str) {
 
 /// Ends the program cleanly: the lists written, the torrents paused, `rpc.json` removed.
 pub async fn shutdown(hub: &Hub) {
+    // (what a private window started leaves nothing behind)
+    hub.end_private();
     hub.save();
     // nothing runs once MoonGet is gone: the ring goes
     report::say(&report::Summary::default());
@@ -257,6 +269,7 @@ fn follow(download: Download) {
                 std::process::exit(1);
             }
             Phase::Paused | Phase::Cancelled => return,
+            _ if s.waiting => eprint!("\r{} waiting for the connection   ", s.name.as_deref().unwrap_or("…")),
             _ => {
                 let total = s.total.map(|t| format!("{:.1} MB", t as f64 / 1e6)).unwrap_or_else(|| "?".into());
                 eprint!("\r{} {:.1} MB / {total} · {:.1} MB/s · {} connections   ", s.name.as_deref().unwrap_or("…"), s.done as f64 / 1e6, s.speed as f64 / 1e6, s.connections);

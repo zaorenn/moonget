@@ -15,6 +15,7 @@ mod net;
 pub use job::{Download, Phase, Segment, Status, part_of, state_of};
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// What to fetch and where to.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +37,12 @@ pub struct Request {
     pub sha256: Option<String>,
     /// A folder inside `dir` for a file of this name, once it is known (none: `dir` itself).
     pub folder: Option<fn(&str) -> Option<String>>,
+    /// How long it waits for a connection that is gone before it fails; zero is the default ([`PATIENCE`]).
+    pub patience: Duration,
 }
+
+/// The network may be away for a while (a train, a router that starts again, a PC that wakes): a download waits this long for it.
+pub const PATIENCE: Duration = Duration::from_secs(3600);
 
 pub const DEFAULT_CONNECTIONS: usize = 8;
 

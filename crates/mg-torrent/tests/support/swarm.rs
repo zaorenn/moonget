@@ -286,6 +286,7 @@ impl Swarm {
             default_download_dir: data_dir.join("downloads"),
             storage: StorageMode::Window,
             listen_port: 0,
+            open_router: false,
         };
         Engine::start(cfg, Arc::new(|_| {})).await.expect("engine start")
     }

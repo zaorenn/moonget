@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MoonGet",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Hands your browser's downloads to MoonGet, the download manager of MoonFiles: many connections, pause and resume.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr63+9yoo3mlVuVJRxRjNL+vruCzms1ONMyZTRxXOUqo/KapQhjWBtuvXRFzLTznUqCHnRpgGAoFJNuK7TvJ91n+FF5iym+ZL8hBabPuNpWKE+gBikj4nlk3Saca3kZxMZnZJWzRksKJ6jgxk0BMM5QSKsXWRxD0LdFuFpPBjNVU9E+OfKh3jvJX7kFONDwPfN0RkA9qbd7OyvI4qSXcltWwi/2Vdwhc5bwr+PlAMF48mOMVTQfLlHYAmO18Fz08LSLVtzhw4inf6rEMV092bpgTB7ZOwrL7Hv8t0KYW6Wy/++yugh/FiI/Q7X0UtG38/vhx2C9mILbl27GMqaEHgmQIDAQAB",
   "icons": {

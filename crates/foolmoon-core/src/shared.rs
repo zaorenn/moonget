@@ -33,8 +33,25 @@ pub fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     serde_json::from_slice(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)).ok()
 }
 
+/// A file's content; `None` when there is no such file. One that another program holds for a moment (an antivirus, a backup, one of ours) is
+/// asked for again for up to a second: "cannot be read just now" is not "there is none", which would let the next save wipe it.
+pub fn slurp(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut wait = 10;
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if wait > 400 || path.is_dir() => return Err(e),
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(wait));
+                wait *= 2;
+            }
+        }
+    }
+}
+
 pub fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    parse(&std::fs::read(path).ok()?)
+    parse(&slurp(path).ok()??)
 }
 
 /// Writes the whole file at once: whoever reads it sees the old one or the new one, never a part.
@@ -75,7 +92,20 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// `change` returns false when there is nothing to write.
 pub fn update(path: &Path, change: impl FnOnce(&mut Map<String, Value>) -> bool) -> io::Result<()> {
     let _alone = lock(path);
-    let mut map = read::<Map<String, Value>>(path).unwrap_or_default();
+    // what cannot be read now is not written over; what is there but broken goes aside first
+    let mut map = match slurp(path)? {
+        None => Map::new(),
+        Some(b) => match parse::<Map<String, Value>>(&b) {
+            Some(m) => m,
+            None => {
+                if !b.iter().all(|c| c.is_ascii_whitespace() || *c == 0) {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    std::fs::rename(path, path.with_file_name(format!("{name}.broken-{}", now_ms())))?;
+                }
+                Map::new()
+            }
+        },
+    };
     if !change(&mut map) {
         return Ok(());
     }

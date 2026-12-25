@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::net::{self, Fail};
 use crate::pieces::{self, Piece, Saved};
-use crate::{DEFAULT_CONNECTIONS, PART_EXT, Request, names};
+use crate::{DEFAULT_CONNECTIONS, PART_EXT, PATIENCE, Request, names};
 
 /// Where a download is.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +36,8 @@ pub struct Status {
     /// Bytes a second, over the last seconds.
     pub speed: u64,
     pub connections: usize,
+    /// Nothing comes and it is waited for: the network or the server is away.
+    pub waiting: bool,
     /// Whether a pause keeps what was fetched (the server answers ranges and said the size).
     pub resumable: bool,
     /// The file's pieces in order, each with what is written of it and whether a connection is on it now: what a progress bar draws
@@ -82,10 +84,27 @@ struct Book {
     /// The bytes of a download without ranges (one stream).
     streamed: u64,
     workers: usize,
-    /// The last error a worker met, and how many tries in a row brought nothing.
+    /// The last error a worker met, how long nothing has come since, and how many answers in a row were not what was asked for.
     last_error: Option<String>,
-    fruitless: u32,
+    barren: Option<Barren>,
+    wrong: u32,
+    /// The disk took no more: every worker ends.
+    stop: bool,
     speed: u64,
+}
+
+/// How long nothing has come. Counted from one try to the next and never more than a minute at once: the hours a PC slept through
+/// are no time in which the network was asked for.
+struct Barren {
+    last: Instant,
+    sum: Duration,
+}
+
+impl Barren {
+    fn more(&mut self, now: Instant) {
+        self.sum += now.duration_since(self.last).min(Duration::from_secs(60));
+        self.last = now;
+    }
 }
 
 struct Shared {
@@ -102,8 +121,10 @@ pub struct Download {
     shared: Arc<Shared>,
 }
 
-/// After this many tries in a row that brought nothing the download fails.
-const MAX_FRUITLESS: u32 = 6;
+/// After this many answers in a row that were not what was asked for the download fails.
+const MAX_WRONG: u32 = 6;
+/// How often a download that cannot go on from where it was begins again by itself.
+const MAX_ANEW: u32 = 3;
 const BUF: usize = 256 * 1024;
 
 impl Download {
@@ -116,26 +137,20 @@ impl Download {
 
     /// Goes on with a download from its `<file>.hdpart.json`: what was fetched is kept when the file on the server is still the same
     /// (its size and its `ETag` or date); else it starts again. `req.url` and `req.dir` may be left empty (the saved ones are used).
-    pub fn continue_from(state: &Path, mut req: Request) -> std::io::Result<Download> {
-        let saved: Saved = serde_json::from_slice(&std::fs::read(state)?).map_err(std::io::Error::other)?;
-        req.url = saved.url.clone();
-        if req.dir.as_os_str().is_empty() {
-            req.dir = state.parent().map(Path::to_path_buf).unwrap_or_default();
-        }
-        let d = Download::new(req);
+    pub fn continue_from(state: &Path, req: Request) -> std::io::Result<Download> {
+        let saved = notes(state)?;
+        let d = Download::from_notes(req, state, &saved);
+        // (what is there is its own, also when it has to begin again)
+        d.shared.book.lock().unwrap().target = Some(d.shared.req.dir.join(&saved.name));
         d.spawn_leader(Some(saved));
         Ok(d)
     }
 
     /// A download from its `<file>.hdpart.json`, paused: it shows what it has and goes on at [`Download::resume`] (a program that
     /// starts again lists its unfinished downloads without fetching anything yet).
-    pub fn paused_from(state: &Path, mut req: Request) -> std::io::Result<Download> {
-        let saved: Saved = serde_json::from_slice(&std::fs::read(state)?).map_err(std::io::Error::other)?;
-        req.url = saved.url.clone();
-        if req.dir.as_os_str().is_empty() {
-            req.dir = state.parent().map(Path::to_path_buf).unwrap_or_default();
-        }
-        let d = Download::new(req);
+    pub fn paused_from(state: &Path, req: Request) -> std::io::Result<Download> {
+        let saved = notes(state)?;
+        let d = Download::from_notes(req, state, &saved);
         {
             let mut b = d.shared.book.lock().unwrap();
             b.phase = Phase::Paused;
@@ -150,6 +165,31 @@ impl Download {
         Ok(d)
     }
 
+    /// One of which only its request and its file's place are left: it shows how it ended and begins again at [`Download::resume`].
+    pub fn ended(req: Request, target: Option<PathBuf>, phase: Phase) -> Download {
+        let d = Download::new(req);
+        {
+            let mut b = d.shared.book.lock().unwrap();
+            b.name = target.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            b.target = target;
+            b.phase = phase;
+        }
+        d
+    }
+
+    /// One listed from an earlier run, which had failed then: it says so until it is resumed.
+    pub fn failed(&self, why: String) {
+        let mut b = self.shared.book.lock().unwrap();
+        if matches!(b.phase, Phase::Paused | Phase::Failed(_)) {
+            b.phase = Phase::Failed(why);
+        }
+    }
+
+    /// What it was asked for with.
+    pub fn request(&self) -> &Request {
+        &self.shared.req
+    }
+
     /// The file it is (or will be) saved as, once known.
     pub fn target(&self) -> Option<PathBuf> {
         self.shared.book.lock().unwrap().target.clone()
@@ -157,6 +197,19 @@ impl Download {
 
     pub fn url(&self) -> String {
         self.shared.book.lock().unwrap().url.clone()
+    }
+
+    fn from_notes(mut req: Request, state: &Path, saved: &Saved) -> Download {
+        if req.url.is_empty() {
+            req.url = saved.url.clone();
+        }
+        if req.dir.as_os_str().is_empty() {
+            req.dir = state.parent().map(Path::to_path_buf).unwrap_or_default();
+        }
+        let d = Download::new(req);
+        // (where the link led the last time; the link itself is asked again when that is over)
+        d.shared.book.lock().unwrap().url = saved.url.clone();
+        d
     }
 
     fn new(req: Request) -> Download {
@@ -173,6 +226,7 @@ impl Download {
             done: b.done(),
             speed: if b.phase == Phase::Running { b.speed } else { 0 },
             connections: b.workers,
+            waiting: matches!(b.phase, Phase::Starting | Phase::Running) && b.barren.as_ref().is_some_and(|x| !x.sum.is_zero()),
             resumable: b.ranges && b.total.is_some(),
             segments: segments_of(&b),
         }
@@ -194,7 +248,7 @@ impl Download {
                 return;
             }
             b.phase = Phase::Starting;
-            b.fruitless = 0;
+            (b.barren, b.wrong, b.stop) = (None, 0, false);
             b.last_error = None;
             b.saved()
         };
@@ -253,13 +307,37 @@ impl Book {
             streamed: 0,
             workers: 0,
             last_error: None,
-            fruitless: 0,
+            barren: None,
+            wrong: 0,
+            stop: false,
             speed: 0,
         }
     }
 
     fn done(&self) -> u64 {
         if self.pieces.is_empty() { self.streamed } else { self.pieces.iter().map(|p| p.done).sum() }
+    }
+
+    /// A try brought nothing. True when it is time to give up.
+    fn failed(&mut self, f: &Fail, patience: Duration) -> bool {
+        self.last_error = Some(f.to_string());
+        let now = Instant::now();
+        self.barren.get_or_insert(Barren { last: now, sum: Duration::ZERO }).more(now);
+        let sum = self.barren.as_ref().map_or(Duration::ZERO, |b| b.sum);
+        match f {
+            Fail::Refused(_) => true,
+            Fail::Again(_) => sum >= patience,
+            Fail::Busy(_) => sum >= patience / 6,
+            Fail::Wrong(_) => {
+                self.wrong += 1;
+                self.wrong >= MAX_WRONG
+            }
+        }
+    }
+
+    /// Bytes came.
+    fn fed(&mut self) {
+        (self.barren, self.wrong) = (None, 0);
     }
 
     /// What lets this download go on later (only one with ranges and a known size).
@@ -287,6 +365,21 @@ pub fn state_of(target: &Path) -> PathBuf {
     let mut s = part_of(target).into_os_string();
     s.push(".json");
     PathBuf::from(s)
+}
+
+/// Reads the notes beside an unfinished file; one another program holds for a moment is asked for again.
+fn notes(state: &Path) -> std::io::Result<Saved> {
+    let mut tries = 0;
+    let bytes = loop {
+        match std::fs::read(state) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 6 => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(100));
+            }
+            r => break r?,
+        }
+    };
+    serde_json::from_slice(&bytes).map_err(std::io::Error::other)
 }
 
 fn remove_part(target: &Path) {
@@ -354,37 +447,73 @@ fn connections(req: &Request) -> usize {
 }
 
 /// The leader: everything from the first look to the finished file. Returns how it ended.
-fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
+fn lead(shared: &Arc<Shared>, mut saved: Option<Saved>) -> Phase {
+    let mut anew = 0;
+    loop {
+        match once(shared, saved.take()) {
+            End::Phase(p) => return p,
+            End::Lost(e) => {
+                anew += 1;
+                if anew > MAX_ANEW {
+                    return Phase::Failed(e);
+                }
+                shared.book.lock().unwrap().phase = Phase::Starting;
+                if rest(shared, anew) {
+                    let target = shared.book.lock().unwrap().target.clone();
+                    return stop_phase(shared, target.as_deref());
+                }
+            }
+        }
+    }
+}
+
+/// How one run at the file ended.
+enum End {
+    Phase(Phase),
+    /// The connection was lost, and nothing can be kept: from the beginning again.
+    Lost(String),
+}
+
+impl From<Phase> for End {
+    fn from(p: Phase) -> End {
+        End::Phase(p)
+    }
+}
+
+fn patience(req: &Request) -> Duration {
+    if req.patience.is_zero() { PATIENCE } else { req.patience }
+}
+
+fn once(shared: &Arc<Shared>, saved: Option<Saved>) -> End {
     let agent = net::agent();
     let req = &shared.req;
     let stopped = || shared.cancel.load(Ordering::SeqCst) || shared.pause.load(Ordering::SeqCst);
 
     // ---- the first look
-    let mut fallback = req.fallback_url.clone();
+    // (an address a link led to is good for a while only: then the link itself, then where the browser had got to)
+    let mut others: Vec<String> = req.fallback_url.iter().cloned().collect();
+    if shared.book.lock().unwrap().url != req.url {
+        others.push(req.url.clone());
+    }
+    let mut tries = 0;
     let probe = loop {
         let url = shared.book.lock().unwrap().url.clone();
         match net::probe(&agent, &for_url(req, &url)) {
             Ok(p) => break p,
             // refused: once more from the address the browser's own download had reached (a link only a browser may follow, or
             // one it has used up), without the cookies when that is another site
-            Err(Fail::Refused(_)) if fallback.is_some() => {
-                let to = fallback.take().unwrap_or_default();
-                shared.book.lock().unwrap().url = to;
+            Err(Fail::Refused(_)) if !others.is_empty() => {
+                shared.book.lock().unwrap().url = others.pop().unwrap_or_default();
                 continue;
             }
-            Err(f @ Fail::Refused(_)) => return Phase::Failed(f.to_string()),
-            Err(Fail::Again(e)) => {
-                let tries = {
-                    let mut b = shared.book.lock().unwrap();
-                    b.fruitless += 1;
-                    b.last_error = Some(e.clone());
-                    b.fruitless
-                };
-                if tries >= MAX_FRUITLESS {
-                    return Phase::Failed(e);
+            Err(f) => {
+                tries += 1;
+                if shared.book.lock().unwrap().failed(&f, patience(req)) {
+                    return Phase::Failed(f.to_string()).into();
                 }
                 if rest(shared, tries) {
-                    return stop_phase(shared, None);
+                    let target = shared.book.lock().unwrap().target.clone();
+                    return stop_phase(shared, target.as_deref()).into();
                 }
             }
         }
@@ -392,12 +521,18 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
 
     // ---- the name, the file, the pieces
     let same = saved.as_ref().is_some_and(|s| probe.ranges && s.total == probe.total && (s.validator.is_none() || s.validator == probe.validator));
+    // The server did ranges before and does not now: that is another page (a sign-in that ran out, a "try again later"), not the
+    // file. What was fetched stays.
+    if !probe.ranges && saved.as_ref().is_some_and(|s| s.done() > 0) {
+        return Phase::Failed("the server does not give this file any more: open its page and start the download there again".into()).into();
+    }
     let name = match (&saved, &req.name) {
         (Some(s), _) if same && !s.name.is_empty() => s.name.clone(),
         (_, Some(n)) => names::safe(n),
         _ => names::safe(probe.name.as_deref().unwrap_or("download")),
     };
-    let dir = match (&shared.book.lock().unwrap().target, req.folder.and_then(|f| f(&name))) {
+    let own = shared.book.lock().unwrap().target.clone();
+    let dir = match (&own, req.folder.and_then(|f| f(&name))) {
         // it goes on where it is
         (Some(t), _) if same => t.parent().unwrap_or(&req.dir).to_path_buf(),
         (_, Some(own)) if !same => {
@@ -406,10 +541,23 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
         }
         _ => req.dir.clone(),
     };
-    let target = if same { dir.join(&name) } else { names::free_path(&dir, &name, |p| p.exists() || part_of(p).exists()) };
+    // (one that begins again takes the place it had: what lies there unfinished is its own)
+    let target = match own {
+        _ if same => dir.join(&name),
+        Some(t) if !t.exists() && t.parent().is_some_and(Path::is_dir) => {
+            remove_part(&t);
+            t
+        }
+        own => {
+            if let Some(t) = &own {
+                remove_part(t);
+            }
+            names::free_path(&dir, &name, |p| p.exists() || part_of(p).exists())
+        }
+    };
     let file = match OpenOptions::new().create(true).write(true).truncate(!same).open(part_of(&target)) {
         Ok(f) => Arc::new(f),
-        Err(e) => return Phase::Failed(format!("{}: {e}", part_of(&target).display())),
+        Err(e) => return Phase::Failed(format!("{}: {e}", part_of(&target).display())).into(),
     };
     if let Some(total) = probe.total.filter(|_| probe.ranges) {
         // (the whole size at once: the pieces are written where they belong). Sparse first: NTFS fills a plain file with zeros up
@@ -434,14 +582,14 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
         b.busy = vec![false; pieces.len()];
         b.pieces = pieces;
         b.streamed = 0;
-        b.fruitless = 0;
+        b.fed();
         b.phase = Phase::Running;
         shared.changed.notify_all();
     }
 
     // ---- no ranges: the first answer is the download, in one stream
     if !probe.ranges {
-        let Some(mut body) = probe.body else { return Phase::Failed("the server sent no file".into()) };
+        let Some(mut body) = probe.body else { return Phase::Failed("the server sent no file".into()).into() };
         shared.book.lock().unwrap().workers = 1;
         let mut buf = vec![0u8; BUF];
         let mut at = 0u64;
@@ -450,14 +598,15 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
             if stopped() {
                 // (nothing can be kept without ranges: a resume starts it again)
                 drop(file);
-                return stop_phase(shared, Some(&target));
+                remove_part(&target);
+                return stop_phase(shared, Some(&target)).into();
             }
             match body.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     crate::pace::take(n);
                     if let Err(e) = write_at(&file, &buf[..n], at) {
-                        return Phase::Failed(e.to_string());
+                        return Phase::Failed(e.to_string()).into();
                     }
                     at += n as u64;
                     let mut b = shared.book.lock().unwrap();
@@ -467,16 +616,16 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
                 Err(e) => {
                     drop(file);
                     remove_part(&target);
-                    return Phase::Failed(format!("the connection was lost, and this server cannot go on from where it was: {e}"));
+                    return End::Lost(format!("the connection was lost, and this server cannot go on from where it was: {e}"));
                 }
             }
         }
         if probe.total.is_some_and(|t| t != at) {
             drop(file);
             remove_part(&target);
-            return Phase::Failed("the file arrived shorter than the server said".into());
+            return End::Lost("the file arrived shorter than the server said".into());
         }
-        return finish(shared, file, &target);
+        return finish(shared, file, &target).into();
     }
     drop(probe.body);
 
@@ -532,16 +681,16 @@ fn lead(shared: &Arc<Shared>, saved: Option<Saved>) -> Phase {
         (b.pieces.iter().all(Piece::finished), b.last_error.clone(), b.saved())
     };
     if finished {
-        return finish(shared, file, &target);
+        return finish(shared, file, &target).into();
     }
     if let Some(s) = &saved {
         write_state(&target, s);
     }
     drop(file);
     if stopped() {
-        return stop_phase(shared, Some(&target));
+        return stop_phase(shared, Some(&target)).into();
     }
-    Phase::Failed(error.unwrap_or_else(|| "the download stopped".into()))
+    Phase::Failed(error.unwrap_or_else(|| "the download stopped".into())).into()
 }
 
 /// Paused, or cancelled (a cancel removes the unfinished file).
@@ -609,6 +758,7 @@ fn finish(shared: &Shared, file: Arc<File>, target: &Path) -> Phase {
 fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
     let stopped = || shared.cancel.load(Ordering::SeqCst) || shared.pause.load(Ordering::SeqCst);
     let mut buf = vec![0u8; BUF];
+    let mut tries = 0;
     'pieces: loop {
         if stopped() {
             break;
@@ -616,7 +766,7 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
         // ---- a piece
         let (ix, url, validator, from, to) = {
             let mut b = shared.book.lock().unwrap();
-            if b.fruitless >= MAX_FRUITLESS {
+            if b.stop {
                 break;
             }
             let free = (0..b.pieces.len()).find(|&i| !b.busy[i] && !b.pieces[i].finished());
@@ -642,19 +792,17 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
         let mut body = match net::fetch(agent, &url, &for_url(&shared.req, &url), from, to, validator.as_deref()) {
             Ok(r) => r,
             Err(f) => {
-                let tries = {
-                    let mut b = shared.book.lock().unwrap();
-                    b.last_error = Some(f.to_string());
-                    b.fruitless = if matches!(f, Fail::Refused(_)) { MAX_FRUITLESS } else { b.fruitless + 1 };
-                    b.fruitless
-                };
+                // (one connection that is refused leaves its piece to the others: some servers only take so many)
+                let enough = shared.book.lock().unwrap().failed(&f, patience(&shared.req));
                 release();
-                if tries >= MAX_FRUITLESS || rest(shared, tries) {
+                tries += 1;
+                if enough || rest(shared, tries) {
                     break;
                 }
                 continue;
             }
         };
+        let mut came = false;
         loop {
             if stopped() {
                 release();
@@ -671,17 +819,26 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
             let room = usize::try_from(end - at).unwrap_or(usize::MAX).min(buf.len());
             // a socket gives a few KB a read: they are gathered into one write of up to BUF, not one write each
             let (n, ended, failed) = fill(&mut body, &mut buf[..room], &stopped);
-            if let Some(e) = &failed {
-                shared.book.lock().unwrap().last_error = Some(e.to_string());
-            }
+            let lost = || Fail::Again(failed.as_ref().map_or_else(|| "the connection was lost".into(), ToString::to_string));
             match n {
                 // the server ended early (or failed): the rest is asked for again
-                0 => break,
+                0 => {
+                    if stopped() || came {
+                        break;
+                    }
+                    let enough = shared.book.lock().unwrap().failed(&lost(), patience(&shared.req));
+                    release();
+                    tries += 1;
+                    if enough || rest(shared, tries) {
+                        break 'pieces;
+                    }
+                    continue 'pieces;
+                }
                 n => {
                     if let Err(e) = write_at(file, &buf[..n], at) {
                         let mut b = shared.book.lock().unwrap();
                         b.last_error = Some(e.to_string());
-                        b.fruitless = MAX_FRUITLESS;
+                        b.stop = true;
                         b.busy[ix] = false;
                         shared.changed.notify_all();
                         break 'pieces;
@@ -690,7 +847,8 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
                     let p = &mut b.pieces[ix];
                     // (the end may have moved while writing: count only up to it)
                     p.done += (n as u64).min(p.end.saturating_sub(p.next()));
-                    b.fruitless = 0;
+                    b.fed();
+                    (came, tries) = (true, 0);
                     if ended || failed.is_some() {
                         break;
                     }
@@ -704,9 +862,11 @@ fn work(shared: &Arc<Shared>, file: &File, agent: &ureq::Agent) {
     shared.changed.notify_all();
 }
 
-/// Reads into `buf` until it is full, the body ends, a read fails or the download is told to stop: (bytes read, ended, the failure).
+/// Reads into `buf` until it is full, the body ends, a read fails, half a second is over (a slow line's bytes are shown and kept as
+/// they come) or the download is told to stop: (bytes read, ended, the failure).
 fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (usize, bool, Option<std::io::Error>) {
     let mut n = 0;
+    let began = Instant::now();
     while n < buf.len() {
         match body.read(&mut buf[n..]) {
             Ok(0) => return (n, true, None),
@@ -717,7 +877,7 @@ fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (u
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return (n, false, Some(e)),
         }
-        if stopped() {
+        if stopped() || began.elapsed() >= Duration::from_millis(500) {
             break;
         }
     }

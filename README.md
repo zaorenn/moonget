@@ -36,8 +36,8 @@ browser through the extension below, or from a command line.
   with a download (`aria2.addUri`, `aria2.addTorrent`), later for one torrent with `aria2.changeOption`, or for all of them with
   `aria2.changeGlobalOption`. A torrent that is seeding answers `aria2.tellStatus` as `"active"` with everything downloaded and
   `"hdSeeding": true` (and `"seeder": "true"`, `"uploadLength"`); once its limit is reached, or when you pause or remove it, it is
-  `"complete"`. A torrent stopped by its limit stays stopped after a restart until you start it again. The ratio counts what has gone
-  out since the program started.
+  `"complete"`. A torrent stopped by its limit stays stopped after a restart until you start it again. The ratio and the time count on
+  over a restart.
 - **Its settings are in FoolMoon too**: Settings > Apps changes them from there, at once while it runs and at its next start otherwise.
 - **Watch** a video from a torrent while it downloads: it plays in Peek from the parts already there.
 
@@ -81,13 +81,18 @@ site's cookies come from the window's own store (a container tab's too, for the 
   to sixteen. A connection that is done with its part helps with the parts still left.
 - Each piece is written in its place in the file, so there is no "joining the parts" at the end.
 - Pause and resume, also after a restart; a file that changed on the server starts again instead of mixing two versions.
+- When the network goes away, the download waits up to an hour for it and goes on by itself; a busy server is asked again later. One
+  that failed stays in the list with its reason and can be tried again.
+- One MoonGet runs per user, whichever app starts it.
+- The router is asked to open a port for torrents only when you switch that on in its settings.
 - The SHA-256 is checked when the site gives one, and a finished file is marked as coming from the internet (the Mark of the Web),
   as browsers do.
 
 #### The extension
 
 The browser's own download is paused, not cancelled, while the extension decides, so a download MoonGet does not take goes
-on in the browser where it was and a one-time link stays good. A private window's download goes with that window's cookies. When a
+on in the browser where it was and a one-time link stays good. A private window's download goes with that window's cookies, is
+written down in no list, and one that is unfinished is removed when MoonGet ends. When a
 site refuses the link itself, MoonGet tries once from the address the browser's download had reached (without the cookies
 when that is another site). It talks to `moonget.exe --native-host` through native messaging; the installer registers it
 (by hand: `moonget --register`). While loaded unpacked its id is
@@ -142,7 +147,7 @@ copyright of that work stays with its author. [NOTICE](NOTICE) says what changed
 
 Windows için, Rust ile yazılmış bir indirme yöneticisi. FoolMoon'un parçası.
 
-- **Bir dosya, birçok bağlantı.** Dörtle başlar, hız arttıkça on altıya kadar çıkar; duraklatılır, bilgisayar yeniden başlasa da kaldığı yerden sürer.
+- **Bir dosya, birçok bağlantı.** Dörtle başlar, hız arttıkça on altıya kadar çıkar; duraklatılır, bilgisayar yeniden başlasa da kaldığı yerden sürer. İnternet giderse bir saate kadar bekler, gelince kendisi sürdürür.
 - **Ayarları FoolMoon'da da var**: Ayarlar > Uygulamalar'dan değişir; uygulama açıksa hemen, kapalıysa bir sonraki açılışında uygulanır.
 - **Torrent ve magnet**: hangi dosyaları istediğini sorar.
 - **İnerken izle:** torrentteki video, inen parçalardan Peek'te oynar.

@@ -13,7 +13,7 @@ use librqbit::{AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Ses
 use support::*;
 
 async fn disk_engine(data: &std::path::Path) -> Arc<Engine> {
-    let cfg = EngineConfig { data_dir: data.to_path_buf(), default_download_dir: data.join("downloads"), storage: StorageMode::Disk, listen_port: 0 };
+    let cfg = EngineConfig { data_dir: data.to_path_buf(), default_download_dir: data.join("downloads"), storage: StorageMode::Disk, listen_port: 0, open_router: false };
     Engine::start(cfg, Arc::new(|_| {})).await.expect("engine start")
 }
 

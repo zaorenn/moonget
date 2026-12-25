@@ -93,7 +93,8 @@ fn running(data: &Path) -> Option<(u16, String)> {
 
 /// The running program, started first when it is not running.
 pub fn connect(p: &Places) -> Result<(u16, String), String> {
-    if let Some(r) = running(&p.data) {
+    // (one that runs with another folder is the user's MoonGet all the same)
+    if let Some(r) = running(&p.data).or_else(|| crate::alone::at(&p.data).and_then(|d| running(&d))) {
         return Ok(r);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -166,6 +167,26 @@ fn start(exe: &Path, arg: &str) -> bool {
     cmd.spawn().is_ok()
 }
 
+/// Waits until the file really comes: the browser keeps its own download until then. One that fails, or for which nothing answers, is
+/// the browser's again. (Chrome waits 15 s for the extension's word.)
+fn comes(port: u16, token: &str, gid: &Value) -> Result<(), String> {
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        let s = call(port, token, "aria2.tellStatus", vec![gid.clone()])?;
+        let done = s["completedLength"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        match s["status"].as_str() {
+            Some("error" | "removed") => return Err(s["errorMessage"].as_str().unwrap_or("it did not come").into()),
+            Some("active") if done == 0 => {}
+            _ => return Ok(()),
+        }
+        if Instant::now() > until {
+            // (slow is not lost: a server may think for a while)
+            return if s["hdWaiting"] == true { Err("the server does not answer MoonGet".into()) } else { Ok(()) };
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
 fn add(p: &Places, msg: &Value) -> Value {
     let Some(url) = msg.get("url").and_then(Value::as_str).filter(|u| is_addable(u)) else {
         return json!({ "ok": false, "error": "no http, https or magnet link" });
@@ -191,8 +212,19 @@ fn add(p: &Places, msg: &Value) -> Value {
     if let Some(f) = msg.get("finalUrl").and_then(Value::as_str).filter(|f| *f != url) {
         options["hd-fallback-uri"] = json!(f);
     }
+    if msg.get("private") == Some(&Value::Bool(true)) {
+        options["hd-private"] = json!("true");
+    }
     match call(port, &token, "aria2.addUri", vec![json!([url]), options]) {
         Ok(gid) => {
+            if msg.get("wait") == Some(&Value::Bool(true))
+                && let Err(e) = comes(port, &token, &gid)
+            {
+                let _ = call(port, &token, "aria2.remove", vec![gid.clone()]);
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = call(port, &token, "aria2.removeDownloadResult", vec![gid]);
+                return json!({ "ok": false, "error": e });
+            }
             if let Some(g) = gid.as_str() {
                 show_in_moonfiles(p, g);
             }

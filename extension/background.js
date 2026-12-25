@@ -47,6 +47,8 @@ function settle(id, how) {
 // catches nothing", and no way to see why short of opening the service worker's console). Kept on this computer only.
 const LOG_MAX = 20;
 async function note(item, what) {
+  // nothing is written down about a private window
+  if (item.incognito) return;
   try {
     const { log } = await chrome.storage.local.get({ log: [] });
     const site = hostOf(item.finalUrl || item.url);
@@ -236,6 +238,9 @@ async function decide(item) {
     cookie: (await cookieHeader(url, item.incognito)) || undefined,
     userAgent: navigator.userAgent,
     size: size > 0 ? size : undefined,
+    // the answer comes when the file does: until then the browser's own download is only held
+    wait: true,
+    private: item.incognito || undefined,
   });
   // (issue 9: "no feedback of any kind that the download actually started": the toolbar button's badge says it, as it does for
   // the right-click entry; a failure of MoonGet's own shows too, the download then going on in the browser)
@@ -312,8 +317,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     referer: web && /^https?:/i.test(referer) ? referer : undefined,
     cookie: web ? (await cookieHeader(url, !!(tab && tab.incognito), tab && tab.cookieStoreId)) || undefined : undefined,
     userAgent: navigator.userAgent,
+    private: !!(tab && tab.incognito) || undefined,
   });
   if (!reply.ok) console.debug(`MoonGet: ${reply.error}`);
-  note({ url }, reply.ok ? "taken by MoonGet (from the menu)" : `not taken from the menu: ${reply.error}`);
+  note({ url, incognito: !!(tab && tab.incognito) }, reply.ok ? "taken by MoonGet (from the menu)" : `not taken from the menu: ${reply.error}`);
   badge(tabId, reply.ok ? "OK" : "!", reply.ok ? "#1a7f37" : "#c42b1c");
 });

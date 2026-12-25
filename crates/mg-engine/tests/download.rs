@@ -25,6 +25,10 @@ struct Rules {
     rate: u64,
     /// Answers with this status and nothing else.
     status: Option<u16>,
+    /// The first so many answers are 503.
+    busy_answers: usize,
+    /// The network is away: every connection ends without an answer, those that run too.
+    down: AtomicBool,
 }
 
 struct Server {
@@ -104,12 +108,23 @@ fn answer(conn: TcpStream, body: &[u8], rules: &Rules, sent: &AtomicU64, answers
     }
     let n = answers.fetch_add(1, Ordering::SeqCst);
     let mut out = conn;
+    if rules.down.load(Ordering::SeqCst) {
+        return;
+    }
+    if n < rules.busy_answers {
+        let _ = write!(out, "HTTP/1.1 503 Later\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
     if let Some(code) = rules.status {
         let _ = write!(out, "HTTP/1.1 {code} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
     let etag = rules.etag.lock().unwrap().clone();
     let len = body.len() as u64;
+    if len == 0 {
+        let _ = write!(out, "HTTP/1.1 {} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", if range.is_some() { 416 } else { 200 });
+        return;
+    }
     // a range only when ranges are done and the file is the one the client started (If-Range)
     let honoured = rules.ranges && range.is_some() && (if_range.is_none() || if_range == etag);
     let (status, from, to) = match range {
@@ -142,7 +157,7 @@ fn answer(conn: TcpStream, body: &[u8], rules: &Rules, sent: &AtomicU64, answers
             Some(l) if chunk_end - from > l => from + l,
             _ => chunk_end,
         };
-        if chunk_end <= at {
+        if chunk_end <= at || rules.down.load(Ordering::SeqCst) {
             // the connection is "lost"
             return;
         }
@@ -371,4 +386,112 @@ fn a_refused_link_is_tried_once_from_where_the_browser_got_to() {
     // without a second address the refusal stands
     let d = Download::start(Request { url: url(&refusing, "one-time.bin"), dir: dir.clone(), ..Default::default() });
     assert!(matches!(d.wait().phase, Phase::Failed(ref e) if e.contains("403")));
+}
+
+fn until(what: &str, d: &Download, is: impl Fn(&mg_engine::Status) -> bool) {
+    let started = Instant::now();
+    while !is(&d.status()) {
+        assert!(started.elapsed() < Duration::from_secs(20), "{what}: {:?}", d.status().phase);
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_network_that_is_away_is_waited_for() {
+    let s = serve(6 * MB, Rules { ranges: true, rate: 2 * MB as u64, ..Default::default() });
+    let dir = folder("away");
+    let d = Download::start(Request { url: url(&s, "a.bin"), dir: dir.clone(), connections: 2, ..Default::default() });
+    until("it runs", &d, |s| s.done > MB as u64);
+    s.rules.down.store(true, Ordering::SeqCst);
+    until("it says that it waits", &d, |s| s.waiting);
+    // (longer than six quick tries took before)
+    thread::sleep(Duration::from_secs(9));
+    let st = d.status();
+    assert!(st.phase == Phase::Running && st.waiting, "{:?}", st.phase);
+    s.rules.down.store(false, Ordering::SeqCst);
+    let p = done_path(&d);
+    assert_eq!(std::fs::read(&p).unwrap(), *s.body);
+    assert!(!d.status().waiting);
+}
+
+#[test]
+fn it_waits_for_as_long_as_it_was_told_and_goes_on_when_asked_again() {
+    let s = serve(4 * MB, Rules { ranges: true, rate: 2 * MB as u64, ..Default::default() });
+    let dir = folder("patience");
+    let d = Download::start(Request { url: url(&s, "p.bin"), dir: dir.clone(), connections: 2, patience: Duration::from_secs(2), ..Default::default() });
+    until("it runs", &d, |s| s.done > MB as u64);
+    s.rules.down.store(true, Ordering::SeqCst);
+    assert!(matches!(d.wait().phase, Phase::Failed(_)));
+    let kept = d.status().done;
+    assert!(kept > MB as u64);
+    s.rules.down.store(false, Ordering::SeqCst);
+    d.resume();
+    assert_eq!(std::fs::read(done_path(&d)).unwrap(), *s.body);
+}
+
+#[test]
+fn a_busy_server_is_asked_again() {
+    let s = serve(MB, Rules { ranges: true, busy_answers: 2, ..Default::default() });
+    let d = Download::start(Request { url: url(&s, "b.bin"), dir: folder("busy"), ..Default::default() });
+    assert_eq!(std::fs::read(done_path(&d)).unwrap(), *s.body);
+}
+
+#[test]
+fn without_ranges_a_lost_download_begins_again_by_itself_under_its_name() {
+    let s = serve(2 * MB, Rules { cut_after: Some(300 * 1024), cut_answers: 2, ..Default::default() });
+    let dir = folder("anew");
+    let d = Download::start(Request { url: url(&s, "film.zip"), dir: dir.clone(), ..Default::default() });
+    let p = done_path(&d);
+    assert_eq!(p, dir.join("film.zip"));
+    assert_eq!(std::fs::read(&p).unwrap(), *s.body);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
+}
+
+#[test]
+fn a_pause_without_ranges_leaves_nothing_and_the_name_stays() {
+    let s = serve(2 * MB, Rules { rate: 2 * MB as u64, ..Default::default() });
+    let dir = folder("plainpause");
+    let d = Download::start(Request { url: url(&s, "film.zip"), dir: dir.clone(), ..Default::default() });
+    until("it runs", &d, |s| s.done > 200 * 1024);
+    d.pause();
+    assert_eq!(d.wait().phase, Phase::Paused);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    d.resume();
+    assert_eq!(done_path(&d), dir.join("film.zip"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+#[test]
+fn an_empty_file_is_a_file() {
+    let s = serve(0, Rules { ranges: true, ..Default::default() });
+    let dir = folder("empty");
+    let d = Download::start(Request { url: url(&s, "leer.txt"), dir: dir.clone(), ..Default::default() });
+    assert_eq!(done_path(&d), dir.join("leer.txt"));
+    assert_eq!(std::fs::metadata(dir.join("leer.txt")).unwrap().len(), 0);
+}
+
+#[test]
+fn a_file_that_takes_longer_than_half_a_minute_comes_whole() {
+    let s = serve(MB, Rules { rate: MB as u64 / 33, ..Default::default() });
+    let d = Download::start(Request { url: url(&s, "slow.bin"), dir: folder("slow"), ..Default::default() });
+    assert_eq!(std::fs::read(done_path(&d)).unwrap(), *s.body);
+    assert_eq!(s.answers.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn another_page_in_the_files_place_does_not_cost_what_was_fetched() {
+    let s = serve(6 * MB, Rules { ranges: true, rate: 4 * MB as u64, ..Default::default() });
+    let dir = folder("page");
+    let d = Download::start(Request { url: url(&s, "g.bin"), dir: dir.clone(), connections: 2, ..Default::default() });
+    until("it runs", &d, |s| s.done > MB as u64);
+    d.pause();
+    d.wait();
+    // the same address answers with a sign-in page now
+    let page = serve(500, Rules::default());
+    let state = state_of(&dir.join("g.bin"));
+    let text = std::fs::read_to_string(&state).unwrap().replace(&s.port.to_string(), &page.port.to_string());
+    std::fs::write(&state, text).unwrap();
+    let again = Download::continue_from(&state, Request::default()).unwrap();
+    assert!(matches!(again.wait().phase, Phase::Failed(_)));
+    assert!(part_of(&dir.join("g.bin")).metadata().unwrap().len() == 6 * MB as u64 && state.exists());
 }

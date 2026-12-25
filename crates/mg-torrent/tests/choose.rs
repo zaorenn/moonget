@@ -14,7 +14,7 @@ async fn a_torrent_of_two_files_waits_for_the_choice_and_downloads_only_the_chos
     let files = vec![("a.bin".to_string(), random_bytes(3 * MIB, 1)), ("b.bin".to_string(), random_bytes(2 * MIB, 2))];
     let sw = Swarm::start_named(&files).await;
     let data = tempfile::tempdir().unwrap();
-    let cfg = EngineConfig { data_dir: data.path().to_path_buf(), default_download_dir: data.path().join("dl"), storage: StorageMode::Disk, listen_port: 0 };
+    let cfg = EngineConfig { data_dir: data.path().to_path_buf(), default_download_dir: data.path().join("dl"), storage: StorageMode::Disk, listen_port: 0, open_router: false };
     let e: Arc<Engine> = Engine::start(cfg, Arc::new(|_| {})).await.expect("engine");
     e.set_ask_files(true).unwrap();
     e.set_ask_all_files(true).unwrap();

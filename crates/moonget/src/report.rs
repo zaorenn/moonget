@@ -70,7 +70,9 @@ impl Reporter {
         self.just.clear();
         for v in list {
             let gid = v.get("gid").and_then(|g| g.as_str()).unwrap_or_default().to_string();
-            match v.get("status").and_then(|x| x.as_str()).unwrap_or_default() {
+            // (a torrent that is there and only shares is done)
+            let shares = v["hdSeeding"] == true;
+            match v.get("status").and_then(|x| x.as_str()).filter(|_| !shares).unwrap_or(if shares { "complete" } else { "" }) {
                 "active" => {
                     s.active += 1;
                     s.done += num(v, "completedLength");
@@ -80,7 +82,8 @@ impl Reporter {
                 "complete" => {
                     if self.complete.as_ref().is_some_and(|c| !c.contains(&gid)) {
                         let name = name_of(v);
-                        if !name.is_empty() {
+                        // one from a private window is not told to anybody
+                        if !name.is_empty() && v["hdPrivate"] != true {
                             let at = v.pointer("/files/0/path").and_then(|x| x.as_str()).unwrap_or_default().to_string();
                             self.just.push((name.clone(), at));
                             self.finished = Some(Finished { name, at: now_ms });
@@ -143,6 +146,19 @@ mod tests {
         let (s, changed) = r.look(&[complete("old"), complete("a")], 3);
         assert!(!changed);
         assert_eq!(s.finished.unwrap().at, 2, "kept, not said again");
+    }
+
+    #[test]
+    fn a_torrent_that_only_shares_is_done_and_a_private_one_is_not_named() {
+        let t = |shares: bool| json!({ "gid": "t", "status": "active", "hdSeeding": shares, "bittorrent": { "info": { "name": "Debian" } } });
+        let mut r = Reporter::default();
+        assert_eq!(r.look(&[t(false)], 1).0.active, 1);
+        let (s, _) = r.look(&[t(true)], 2);
+        assert_eq!((s.active, s.finished.map(|f| f.name)), (0, Some("Debian".into())));
+        let mut done = complete("p");
+        done["hdPrivate"] = json!(true);
+        r.look(&[done, t(true)], 3);
+        assert!(r.just.is_empty());
     }
 
     #[test]

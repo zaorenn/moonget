@@ -13,7 +13,7 @@ pub(crate) fn agent() -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         // a stalled connection is given up and its piece asked for again
-        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
         .max_redirects(10)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
@@ -38,15 +38,31 @@ pub(crate) struct Probe {
 pub(crate) enum Fail {
     /// The server said no (4xx): asking again will not help.
     Refused(u16),
-    /// Anything that may pass (a 5xx, a lost connection, a timeout).
+    /// Anything that may pass (a lost connection, a timeout).
     Again(String),
+    /// The server is there and has no time (a 5xx, 408, 425, 429): it may pass too, but is not waited for as long.
+    Busy(u16),
+    /// The answer was not what was asked for (another range, the whole file).
+    Wrong(String),
+}
+
+/// What a status that is no success means.
+fn fail_of(status: u16) -> Fail {
+    match status {
+        408 | 425 | 429 => Fail::Busy(status),
+        400..=499 => Fail::Refused(status),
+        501 | 505 => Fail::Refused(status),
+        500..=599 => Fail::Busy(status),
+        _ => Fail::Wrong(format!("the server gave no file (HTTP {status})")),
+    }
 }
 
 impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fail::Refused(code) => write!(f, "the server refused the download (HTTP {code})"),
-            Fail::Again(e) => f.write_str(e),
+            Fail::Busy(code) => write!(f, "the server is busy (HTTP {code})"),
+            Fail::Again(e) | Fail::Wrong(e) => f.write_str(e),
         }
     }
 }
@@ -89,13 +105,14 @@ pub(crate) fn total_of_content_range(v: &str) -> Option<u64> {
 }
 
 pub(crate) fn probe(agent: &ureq::Agent, req: &Request) -> Result<Probe, Fail> {
-    let resp = get(agent, &req.url, req, Some((0, None)), None)?;
-    let status = resp.status().as_u16();
-    if (400..500).contains(&status) {
-        return Err(Fail::Refused(status));
+    let mut resp = get(agent, &req.url, req, Some((0, None)), None)?;
+    // an empty file has no first byte to ask for
+    if resp.status().as_u16() == 416 {
+        resp = get(agent, &req.url, req, None, None)?;
     }
+    let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(Fail::Again(format!("HTTP {status}")));
+        return Err(fail_of(status));
     }
     let url = resp.get_uri().to_string();
     let name = header(&resp, "content-disposition").and_then(|d| crate::names::from_disposition(&d)).or_else(|| crate::names::from_url(&url));
@@ -112,15 +129,15 @@ pub(crate) fn probe(agent: &ureq::Agent, req: &Request) -> Result<Probe, Fail> {
 pub(crate) fn fetch(agent: &ureq::Agent, url: &str, req: &Request, from: u64, to: u64, validator: Option<&str>) -> Result<impl Read + use<>, Fail> {
     let resp = get(agent, url, req, Some((from, Some(to.saturating_sub(1)))), validator)?;
     let status = resp.status().as_u16();
-    if (400..500).contains(&status) && status != 416 {
-        return Err(Fail::Refused(status));
+    if status == 416 || (200..300).contains(&status) && status != 206 {
+        return Err(Fail::Wrong("the file on the server is not the one that was started".into()));
     }
     if status != 206 {
-        return Err(Fail::Again(format!("the server did not answer the range (HTTP {status})")));
+        return Err(fail_of(status));
     }
     let starts = header(&resp, "content-range").and_then(|v| v.strip_prefix("bytes ")?.split('-').next()?.trim().parse::<u64>().ok());
     if starts != Some(from) {
-        return Err(Fail::Again("the server answered another range".into()));
+        return Err(Fail::Wrong("the server answered another range".into()));
     }
     Ok(resp.into_body().into_reader())
 }
