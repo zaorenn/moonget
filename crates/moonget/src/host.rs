@@ -1,7 +1,7 @@
 //! The native messaging host: what the browser extension talks to (`moonget.exe --native-host`, started by Chrome or Edge with
 //! the extension's origin as its argument). Messages are JSON, each after its length (4 bytes, little-endian), on stdin and stdout.
 //!
-//!   {"type":"ping"}                          -> {"ok":true,"version":"0.1.0"}
+//!   {"type":"ping"}                          -> {"ok":true,"version":"0.1.0","can":["dir"]}
 //!   {"type":"add","url":…,"name":…,"referer":…,"cookie":…,"userAgent":…}
 //!                                            -> {"ok":true,"gid":"…"} or {"ok":false,"error":"…"}
 //!
@@ -202,7 +202,12 @@ fn add(p: &Places, msg: &Value) -> Value {
     if let Some(ua) = msg.get("userAgent").and_then(Value::as_str).filter(|u| !u.is_empty()) {
         headers.push(json!(format!("User-Agent: {ua}")));
     }
-    let mut options = json!({ "dir": p.downloads.display().to_string(), "header": headers });
+    // (a folder the user chose in the browser for this one; anything but a whole path to a folder that is there is not taken)
+    let chosen = msg.get("dir").and_then(Value::as_str).map(PathBuf::from).filter(|d| d.is_absolute() && d.is_dir());
+    if msg.get("dir").is_some_and(|d| !d.is_null()) && chosen.is_none() {
+        return json!({ "ok": false, "error": "no such folder" });
+    }
+    let mut options = json!({ "dir": chosen.as_ref().unwrap_or(&p.downloads).display().to_string(), "header": headers });
     if let Some(n) = msg.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) {
         options["out"] = json!(n);
     }
@@ -240,7 +245,7 @@ pub fn run() {
     let (mut input, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
     while let Some(msg) = read_message(&mut input) {
         let reply = match msg.get("type").and_then(Value::as_str) {
-            Some("ping") => json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }),
+            Some("ping") => json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "can": ["dir"] }),
             Some("add") => add(&p, &msg),
             _ => json!({ "ok": false, "error": "unknown message" }),
         };
