@@ -7,6 +7,15 @@
 #[cfg(windows)]
 pub use win::*;
 
+/// Where the launcher says whether words left in the shared folder's `phone-out.json` are its own ("yes" to a word exactly as it was
+/// written). Every program of the user can write that file; only the launcher's own program is asked here ([`ask_of`]). Copies that
+/// use another shared folder have another name.
+pub fn said_name() -> String {
+    let dir = crate::shared::dir().to_string_lossy().to_lowercase();
+    let h = dir.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!(r"\\.\pipe\FoolMoon.said.{h:016x}")
+}
+
 /// The most one question or answer may weigh.
 pub const MOST: usize = 4 * 1024 * 1024;
 
@@ -22,8 +31,8 @@ mod win {
     use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
     use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
-    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT};
-    use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects, INFINITE};
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT};
+    use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, SetEvent, WaitForMultipleObjects, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
     struct Handle(HANDLE);
@@ -101,9 +110,32 @@ mod win {
         Ok(())
     }
 
+    /// The program that answers this pipe.
+    fn answerer(h: &Handle) -> Option<std::path::PathBuf> {
+        unsafe {
+            let mut pid = 0;
+            if GetNamedPipeServerProcessId(h.0, &mut pid) == 0 {
+                return None;
+            }
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if p.is_null() {
+                return None;
+            }
+            let p = Handle(p);
+            let mut buf = vec![0u16; 32_768];
+            let mut n = buf.len() as u32;
+            (QueryFullProcessImageNameW(p.0, 0, buf.as_mut_ptr(), &mut n) != 0).then(|| String::from_utf16_lossy(&buf[..n as usize]).into())
+        }
+    }
+
     /// Asks the app behind `name` (`\\.\pipe\…`) and waits for its answer, `patience` at most. An app
     /// that is not running is told apart at once, with `NotFound`.
     pub fn ask(name: &str, line: &str, patience: Duration) -> io::Result<String> {
+        ask_of(name, None, line, patience)
+    }
+
+    /// [`ask`], but only when the program that answers there is `exe`: `PermissionDenied` when another one took the name.
+    pub fn ask_of(name: &str, exe: Option<&std::path::Path>, line: &str, patience: Duration) -> io::Result<String> {
         let until = Instant::now() + patience;
         let w = wide(name);
         let h = loop {
@@ -119,6 +151,12 @@ mod win {
             }
             unsafe { WaitNamedPipeW(w.as_ptr(), left.as_millis().clamp(1, 1000) as u32) };
         };
+        if let Some(exe) = exe {
+            let same = |a: &std::path::Path, b: &std::path::Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a.as_os_str().eq_ignore_ascii_case(b.as_os_str()));
+            if !answerer(&h).is_some_and(|p| same(&p, exe)) {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+        }
         let ev = event()?;
         write_line(&h, &ev, None, until, line)?;
         read_line(&h, &ev, None, until)
