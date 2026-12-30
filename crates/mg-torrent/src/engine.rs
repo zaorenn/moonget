@@ -784,6 +784,14 @@ impl Engine {
         });
     }
 
+    /// The most all torrents together come at, bytes a second (0: no limit). Not under two blocks: less would never let one through.
+    pub fn limit_download(&self, bytes_a_second: u64) {
+        let to = std::num::NonZeroU32::new(u32::try_from(bytes_a_second).unwrap_or(u32::MAX)).map(|n| n.max(const { std::num::NonZeroU32::new(32 * 1024).unwrap() }));
+        if self.session.ratelimits.get_download_bps() != to {
+            self.session.ratelimits.set_download_bps(to);
+        }
+    }
+
     /// Dosyayı indirme kümesine ekler (oynatmadan önce) veya kümeyi baştan belirler.
     pub async fn select_files(&self, id: usize, files: &[usize], replace: bool) -> anyhow::Result<()> {
         let handle = self.handle(id)?;

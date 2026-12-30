@@ -604,7 +604,7 @@ fn once(shared: &Arc<Shared>, saved: Option<Saved>) -> End {
             match body.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    crate::pace::take(n);
+                    crate::pace::take(n, &stopped);
                     if let Err(e) = write_at(&file, &buf[..n], at) {
                         return Phase::Failed(e.to_string()).into();
                     }
@@ -630,7 +630,7 @@ fn once(shared: &Arc<Shared>, saved: Option<Saved>) -> End {
     drop(probe.body);
 
     // ---- ranges: the workers
-    // With no count asked for, a few connections first, then one more while each added one still makes it faster (`Grower`); a
+    // With no count asked for, a few connections first, then half as many again while the added ones still make it faster (`Grower`); a
     // count the caller asked for is used as it is.
     let count = shared.book.lock().unwrap().pieces.len();
     let mut grower = (req.connections == 0).then(Grower::new);
@@ -645,23 +645,23 @@ fn once(shared: &Arc<Shared>, saved: Option<Saved>) -> End {
     let mut meter = Meter::new();
     let mut saved_at = Instant::now();
     loop {
-        let (finished, done, saved, speed, workers, left) = {
+        let (finished, done, saved, workers, left) = {
             let b = shared.book.lock().unwrap();
             let (mut b, _) = shared.changed.wait_timeout(b, Duration::from_millis(250)).unwrap();
             let done = b.done();
             b.speed = meter.add(done);
             let left = b.total.map_or(0, |t| t.saturating_sub(done));
-            (b.workers == 0 || b.pieces.iter().all(Piece::finished), done, b.saved(), b.speed, b.workers, left)
+            (b.workers == 0 || b.pieces.iter().all(Piece::finished), done, b.saved(), b.workers, left)
         };
-        let _ = done;
         if let Some(g) = grower.as_mut()
             && !finished
             && !stopped()
-            && g.wants_one_more(Instant::now(), speed, workers, left)
         {
-            let (sh, file, agent) = (shared.clone(), file.clone(), agent.clone());
-            shared.book.lock().unwrap().workers += 1;
-            handles.push(thread::spawn(move || work(&sh, &file, &agent)));
+            for _ in 0..g.more(Instant::now(), done, workers, left) {
+                let (sh, file, agent) = (shared.clone(), file.clone(), agent.clone());
+                shared.book.lock().unwrap().workers += 1;
+                handles.push(thread::spawn(move || work(&sh, &file, &agent)));
+            }
         }
         if saved_at.elapsed() >= Duration::from_secs(2) {
             if let Some(s) = saved {
@@ -871,7 +871,7 @@ fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (u
         match body.read(&mut buf[n..]) {
             Ok(0) => return (n, true, None),
             Ok(k) => {
-                crate::pace::take(k);
+                crate::pace::take(k, stopped);
                 n += k;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -888,50 +888,54 @@ fn fill(body: &mut impl Read, buf: &mut [u8], stopped: &impl Fn() -> bool) -> (u
 /// Connections a download starts with when the caller asked for no count, and the most it grows to.
 const START_CONNECTIONS: usize = 8;
 const MOST_CONNECTIONS: usize = 32;
-/// How long a connection count is given before the speed is compared, and the gain that makes one more worth it.
-const GROW_EVERY: Duration = Duration::from_secs(2);
-const GROW_GAIN: f64 = 1.10;
+/// How long a connection count is given before the speed is compared, and the part of what the added ones could bring at best that
+/// makes more of them worth it (half as many again bring at most half the speed again).
+const GROW_EVERY: Duration = Duration::from_millis(1500);
+const GROW_GAIN: f64 = 0.4;
 /// An added connection gets at least this much of what is left.
 const GROW_LEFT_EACH: u64 = 2 * 1024 * 1024;
 
-/// One more connection while each added one still made the download faster: a server or a line that is the limit gets no more
-/// connections than help (two additions in a row that did not raise the speed by 10% end the growing). Pure, given the times.
+/// More connections while the added ones still made the download faster: a server or a line that is the limit gets no more of them
+/// than help (two rounds in a row that brought too little end the growing). Pure, given the times.
 struct Grower {
-    since: Option<Instant>,
-    speed_before: u64,
+    /// When it last looked, and what had come by then.
+    since: Option<(Instant, u64)>,
+    /// The speed and the connections before the last ones were added.
+    before: Option<(f64, usize)>,
     misses: u8,
 }
 
 impl Grower {
     fn new() -> Grower {
-        Grower { since: None, speed_before: 0, misses: 0 }
+        Grower { since: None, before: None, misses: 0 }
     }
 
-    fn wants_one_more(&mut self, now: Instant, speed: u64, workers: usize, left: u64) -> bool {
-        let Some(since) = self.since else {
+    /// How many to add now, with `done` bytes there and `left` to come.
+    fn more(&mut self, now: Instant, done: u64, workers: usize, left: u64) -> usize {
+        let Some((since, had)) = self.since else {
             // (the first look: the clock starts with the first workers)
-            self.since = Some(now);
-            return false;
+            self.since = Some((now, done));
+            return 0;
         };
-        if self.misses >= 2 || now.duration_since(since) < GROW_EVERY || speed == 0 {
-            return false;
+        let took = now.duration_since(since);
+        if self.misses >= 2 || took < GROW_EVERY || done <= had {
+            return 0;
         }
-        if self.speed_before > 0 {
-            if (speed as f64) < self.speed_before as f64 * GROW_GAIN {
-                self.misses += 1;
-            } else {
-                self.misses = 0;
-            }
+        self.since = Some((now, done));
+        let speed = (done - had) as f64 / took.as_secs_f64();
+        if let Some((was, with)) = self.before {
+            let best = workers as f64 / with as f64 - 1.0;
+            self.misses = if speed < was * (1.0 + best * GROW_GAIN) { self.misses + 1 } else { 0 };
             if self.misses >= 2 {
-                return false;
+                return 0;
             }
         }
-        self.since = Some(now);
-        if workers >= MOST_CONNECTIONS || left < GROW_LEFT_EACH * (workers as u64 + 1) {
-            return false;
+        let room = MOST_CONNECTIONS.min((left / GROW_LEFT_EACH) as usize).saturating_sub(workers);
+        let n = (workers / 2).max(1).min(room);
+        if n > 0 {
+            self.before = Some((speed, workers));
         }
-        self.speed_before = speed;
-        true
+        n
     }
 }
 
@@ -1026,23 +1030,26 @@ mod grow_tests {
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_secs(s);
         let mut g = Grower::new();
-        assert!(!g.wants_one_more(at(0), 0, 8, 500 * MB), "the first look only starts the clock");
-        assert!(!g.wants_one_more(at(1), 10 * MB, 8, 500 * MB), "too soon");
-        assert!(g.wants_one_more(at(2), 10 * MB, 8, 500 * MB), "a ninth");
-        assert!(g.wants_one_more(at(4), 13 * MB, 9, 500 * MB), "it helped: a tenth");
-        assert!(g.wants_one_more(at(6), 13 * MB, 10, 500 * MB), "one miss is not the end");
-        assert!(!g.wants_one_more(at(8), 13 * MB, 11, 500 * MB), "two misses in a row: the line is the limit");
-        assert!(!g.wants_one_more(at(20), 40 * MB, 11, 500 * MB), "and it stays so");
+        assert_eq!(g.more(at(0), 0, 8, 500 * MB), 0, "the first look only starts the clock");
+        assert_eq!(g.more(at(1), 10 * MB, 8, 500 * MB), 0, "too soon");
+        assert_eq!(g.more(at(2), 20 * MB, 8, 500 * MB), 4, "half as many again");
+        assert_eq!(g.more(at(4), 48 * MB, 12, 500 * MB), 6, "10 to 14 MB/s: they helped");
+        assert_eq!(g.more(at(6), 76 * MB, 18, 500 * MB), 9, "one miss is not the end");
+        assert_eq!(g.more(at(8), 104 * MB, 27, 500 * MB), 0, "two in a row: the line is the limit");
+        assert_eq!(g.more(at(20), 900 * MB, 27, 500 * MB), 0, "and it stays so");
     }
 
     #[test]
     fn no_more_than_the_most_nor_for_little_left() {
         let t0 = Instant::now();
-        let mut g = Grower::new();
-        g.wants_one_more(t0, 0, MOST_CONNECTIONS, 500 * MB);
-        assert!(!g.wants_one_more(t0 + Duration::from_secs(2), 10 * MB, MOST_CONNECTIONS, 500 * MB));
-        let mut g = Grower::new();
-        g.wants_one_more(t0, 0, 8, 10 * MB);
-        assert!(!g.wants_one_more(t0 + Duration::from_secs(2), 10 * MB, 8, 10 * MB), "10 MB left is no work for nine");
+        let after = |workers, left| {
+            let mut g = Grower::new();
+            g.more(t0, 0, workers, left);
+            g.more(t0 + Duration::from_secs(2), 20 * MB, workers, left)
+        };
+        assert_eq!(after(MOST_CONNECTIONS, 500 * MB), 0);
+        assert_eq!(after(MOST_CONNECTIONS - 3, 500 * MB), 3);
+        assert_eq!(after(8, 10 * MB), 0, "10 MB left is no work for nine");
+        assert_eq!(after(8, 20 * MB), 2);
     }
 }

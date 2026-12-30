@@ -150,7 +150,13 @@ fn serve(args: &[String]) {
             let mut r = report::Reporter::default();
             let mut said = std::time::Instant::now();
             loop {
-                let (s, changed) = r.look(&rpc::all(&teller), foolmoon_core::shared::now_ms());
+                let list = rpc::all(&teller);
+                // one limit for everything: files and torrents that run at once get half of it each
+                let runs = |kind: &str| list.iter().any(|s| s["hdKind"] == kind && s["status"] == "active" && s["hdSeeding"] != true);
+                let both = runs("http") && runs("torrent");
+                mg_engine::pace::halve(both);
+                teller.torrent.limit_download(mg_engine::pace::limit() / if both { 2 } else { 1 });
+                let (s, changed) = r.look(&list, foolmoon_core::shared::now_ms());
                 for (name, at) in &r.just {
                     let open = if std::path::Path::new(at).exists() { vec![at.clone()] } else { Vec::new() };
                     foolmoon_core::recent::note("moonget", "download", name, at, open);

@@ -2,7 +2,7 @@
 //! launcher (foolmoon_core::focus), so a call, a game or the work at hand keeps the line. One bucket for every connection of
 //! every download: a read takes its bytes from it, and waits while it is empty. Without a limit a read costs one atomic load.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ fn effective_limit(user: u64, focus: u64) -> u64 {
 
 fn recompute() {
     let eff = effective_limit(USER_LIMIT.load(Ordering::Relaxed), FOCUS_LIMIT.load(Ordering::Relaxed));
-    LIMIT.store(eff, Ordering::Relaxed);
+    LIMIT.store(if HALVED.load(Ordering::Relaxed) && eff > 0 { (eff / 2).max(1) } else { eff }, Ordering::Relaxed);
     *BUCKET.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -47,8 +47,9 @@ pub fn focus_limit() -> u64 {
     FOCUS_LIMIT.load(Ordering::Relaxed)
 }
 
+/// The limit that counts now, for everything together.
 pub fn limit() -> u64 {
-    LIMIT.load(Ordering::Relaxed)
+    effective_limit(user_limit(), focus_limit())
 }
 
 /// How long to wait before `n` more bytes, with the bucket as it is: and the bucket after. Pure.
@@ -64,8 +65,17 @@ fn owed(bucket: Option<(Instant, f64)>, limit: u64, n: usize, now: Instant) -> (
     }
 }
 
-/// Takes `n` bytes read from the bucket, waiting as long as the limit asks.
-pub fn take(n: usize) {
+/// The part of the limit that is for the downloads here: half of it while torrents run too (they keep to the other half).
+static HALVED: AtomicBool = AtomicBool::new(false);
+pub fn halve(on: bool) {
+    if HALVED.swap(on, Ordering::Relaxed) != on {
+        recompute();
+    }
+}
+
+/// Takes `n` bytes read from the bucket, waiting as long as the limit asks; not longer than the download runs, nor once the limit is
+/// another one.
+pub fn take(n: usize, stopped: &impl Fn() -> bool) {
     let limit = LIMIT.load(Ordering::Relaxed);
     if limit == 0 || n == 0 {
         return;
@@ -76,8 +86,12 @@ pub fn take(n: usize) {
         *b = Some(next);
         wait
     };
-    if !wait.is_zero() {
-        std::thread::sleep(wait.min(Duration::from_secs(2)));
+    let until = Instant::now() + wait;
+    while let Some(left) = until.checked_duration_since(Instant::now()).filter(|l| !l.is_zero()) {
+        if stopped() || LIMIT.load(Ordering::Relaxed) != limit {
+            break;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
     }
 }
 

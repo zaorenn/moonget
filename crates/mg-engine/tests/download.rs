@@ -495,3 +495,21 @@ fn another_page_in_the_files_place_does_not_cost_what_was_fetched() {
     assert!(matches!(again.wait().phase, Phase::Failed(_)));
     assert!(part_of(&dir.join("g.bin")).metadata().unwrap().len() == 6 * MB as u64 && state.exists());
 }
+
+/// A server that gives each connection only so much: the line is used up all the same, soon, and to the end of the file.
+#[test]
+fn a_server_that_holds_each_connection_back_gets_enough_of_them() {
+    let s = serve(128 << 20, Rules { ranges: true, rate: 1 << 20, ..Default::default() });
+    let dir = folder("held");
+    let began = Instant::now();
+    let d = Download::start(Request { url: url(&s, "held.bin"), dir: dir.clone(), ..Default::default() });
+    let mut most = 0;
+    while !matches!(d.status().phase, Phase::Done(_)) {
+        most = most.max(d.status().connections);
+        assert!(began.elapsed() < Duration::from_secs(30), "{:?}", d.status());
+        thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("128 MB in {:.1} s with up to {most}", began.elapsed().as_secs_f64());
+    assert!(most >= 27, "it stopped at {most} connections");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+}

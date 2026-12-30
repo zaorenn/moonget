@@ -7,7 +7,7 @@
 //! While one runs it is written again at least every 5 s, so a reader can tell a stalled download from a MoonGet that ended
 //! without saying so (its `at` grows old).
 //!
-//! {"at":1797559144000,"active":2,"done":5242880,"total":10485760,"speed":1048576,"finished":{"name":"x.iso","at":1797559144000}}
+//! {"at":1797559144000,"active":2,"done":5242880,"total":10485760,"speed":1048576,"finished":{"name":"x.iso","at":1797559144000,"path":"C:\\…\\x.iso"}}
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,6 +17,8 @@ use std::collections::HashSet;
 pub struct Finished {
     pub name: String,
     pub at: u64,
+    /// Where it is: the file, or a torrent's folder.
+    pub path: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
@@ -85,8 +87,9 @@ impl Reporter {
                         // one from a private window is not told to anybody
                         if !name.is_empty() && v["hdPrivate"] != true {
                             let at = v.pointer("/files/0/path").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                            let whole = std::path::Path::new(&at).ancestors().find(|p| p.file_name().is_some_and(|f| f == name.as_str())).map_or_else(|| at.clone(), |p| p.display().to_string());
                             self.just.push((name.clone(), at));
-                            self.finished = Some(Finished { name, at: now_ms });
+                            self.finished = Some(Finished { name, at: now_ms, path: whole });
                         }
                     }
                     complete.insert(gid);
@@ -141,7 +144,7 @@ mod tests {
         let (s, changed) = r.look(&[complete("old"), complete("a")], 2);
         assert!(changed);
         assert_eq!(s.active, 0);
-        assert_eq!(s.finished, Some(Finished { name: "a.zip".into(), at: 2 }));
+        assert_eq!(s.finished.map(|f| (f.name, f.at)), Some(("a.zip".into(), 2)));
         assert_eq!(r.just.iter().map(|j| j.0.as_str()).collect::<Vec<_>>(), ["a.zip"], "told once, at the look it finished");
         let (s, changed) = r.look(&[complete("old"), complete("a")], 3);
         assert!(!changed);

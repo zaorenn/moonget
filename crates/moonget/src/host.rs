@@ -1,9 +1,13 @@
 //! The native messaging host: what the browser extension talks to (`moonget.exe --native-host`, started by Chrome or Edge with
 //! the extension's origin as its argument). Messages are JSON, each after its length (4 bytes, little-endian), on stdin and stdout.
 //!
-//!   {"type":"ping"}                          -> {"ok":true,"version":"0.1.0","can":["dir"]}
+//!   {"type":"ping"}                          -> {"ok":true,"version":"0.1.0","can":["dir","list"]}
 //!   {"type":"add","url":…,"name":…,"referer":…,"cookie":…,"userAgent":…}
 //!                                            -> {"ok":true,"gid":"…"} or {"ok":false,"error":"…"}
+//!   {"type":"list","gids":["…"]}             -> {"ok":true,"limit":0,"items":[{"gid":…,"status":…,"name":…,"path":…,"total":…,"done":…,
+//!                                                "speed":…,"waiting":…,"error":…}]}: those the browser gave before, as they are now
+//!   {"type":"do","gid":"…","act":"pause"}    -> {"ok":true}; also "resume", "cancel" and "forget" (off the list, the file stays)
+//!   {"type":"limit","speed":5242880}         -> {"ok":true}: the most all downloads together come at, bytes a second (0: no limit)
 //!
 //! Where the program keeps its data, where downloads go and which MoonFiles shows them come from `host.json` beside the exe,
 //! written by MoonFiles when it installs the add-on (`{"data": …, "downloads": …, "MoonFiles": …}`). The running program is found by
@@ -239,14 +243,53 @@ fn add(p: &Places, msg: &Value) -> Value {
     }
 }
 
+/// How the downloads the browser gave before are doing. A MoonGet that does not run is not started for it.
+fn list(p: &Places, msg: &Value) -> Value {
+    let gids: Vec<&Value> = msg["gids"].as_array().map(|a| a.iter().filter(|g| g.is_string()).take(200).collect()).unwrap_or_default();
+    let Some((port, token)) = running(&p.data).or_else(|| crate::alone::at(&p.data).and_then(|d| running(&d))) else {
+        return json!({ "ok": true, "asleep": true, "items": [] });
+    };
+    let limit = call(port, &token, "aria2.getGlobalOption", vec![]).ok().and_then(|o| o["max-overall-download-limit"].as_str()?.parse::<u64>().ok());
+    let items: Vec<Value> = gids.into_iter().filter_map(|g| call(port, &token, "aria2.tellStatus", vec![g.clone()]).ok()).map(|s| item(&s)).collect();
+    json!({ "ok": true, "limit": limit.unwrap_or(0), "items": items })
+}
+
+/// One download as the browser is told of it. Pure.
+fn item(s: &Value) -> Value {
+    let n = |k: &str| s[k].as_str().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let path = s["files"][0]["path"].as_str().unwrap_or_default();
+    json!({ "gid": s["gid"], "status": s["status"], "path": path, "name": Path::new(path).file_name().map(|f| f.to_string_lossy()).unwrap_or_default(),
+        "total": n("totalLength"), "done": n("completedLength"), "speed": n("downloadSpeed"), "waiting": s["hdWaiting"] == true, "error": s["errorMessage"] })
+}
+
+fn change(p: &Places, kind: &str, msg: &Value) -> Result<(), String> {
+    let (method, params) = match kind {
+        "limit" => ("aria2.changeGlobalOption", vec![json!({ "max-overall-download-limit": msg["speed"].as_u64().ok_or("no speed")? })]),
+        _ => {
+            let method = match msg["act"].as_str() {
+                Some("pause") => "aria2.pause",
+                Some("resume") => "aria2.unpause",
+                Some("cancel") => "aria2.remove",
+                Some("forget") => "aria2.removeDownloadResult",
+                _ => return Err("unknown act".into()),
+            };
+            (method, vec![json!(msg["gid"].as_str().ok_or("no gid")?)])
+        }
+    };
+    let (port, token) = connect(p)?;
+    call(port, &token, method, params).map(|_| ())
+}
+
 /// Answers the browser's messages until it closes the pipe.
 pub fn run() {
     let p = places();
     let (mut input, mut out) = (std::io::stdin().lock(), std::io::stdout().lock());
     while let Some(msg) = read_message(&mut input) {
         let reply = match msg.get("type").and_then(Value::as_str) {
-            Some("ping") => json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "can": ["dir"] }),
+            Some("ping") => json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "can": ["dir", "list"] }),
             Some("add") => add(&p, &msg),
+            Some("list") => list(&p, &msg),
+            Some(kind @ ("do" | "limit")) => change(&p, kind, &msg).map_or_else(|e| json!({ "ok": false, "error": e }), |()| json!({ "ok": true })),
             _ => json!({ "ok": false, "error": "unknown message" }),
         };
         write_message(&mut out, &reply);

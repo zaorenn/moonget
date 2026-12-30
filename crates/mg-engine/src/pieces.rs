@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 /// The smallest piece worth a connection of its own.
 pub const MIN_PIECE: u64 = 1 << 20;
 
+/// The least that is left of a piece for a second connection to take half of it: the end of a file does not wait for one slow connection.
+const SPLIT_LEAST: u64 = MIN_PIECE / 2;
+
 /// A byte range `[start, end)` of the file and how much of it has been written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Piece {
@@ -39,9 +42,9 @@ pub fn plan(total: u64, connections: usize) -> Vec<Piece> {
 }
 
 /// A connection that is free takes half of what is left of the biggest unfinished piece: the piece ends at the middle of its rest, and
-/// the second half is the new piece. `None` when nothing left is worth splitting (`2 * MIN_PIECE`).
+/// the second half is the new piece. `None` when nothing left is worth splitting ([`SPLIT_LEAST`]).
 pub fn split_biggest(pieces: &mut Vec<Piece>) -> Option<usize> {
-    let (i, p) = pieces.iter().enumerate().filter(|(_, p)| p.left() >= 2 * MIN_PIECE).max_by_key(|(_, p)| p.left())?;
+    let (i, p) = pieces.iter().enumerate().filter(|(_, p)| p.left() >= SPLIT_LEAST).max_by_key(|(_, p)| p.left())?;
     let mid = p.next() + p.left() / 2;
     let new = Piece { start: mid, end: p.end, done: 0 };
     pieces[i].end = mid;
@@ -91,7 +94,7 @@ mod tests {
         let i = split_biggest(&mut p).unwrap();
         assert_eq!(p[0], Piece { start: 0, end: 6 * MIN_PIECE, done: 2 * MIN_PIECE });
         assert_eq!(p[i], Piece { start: 6 * MIN_PIECE, end: 10 * MIN_PIECE, done: 0 });
-        let mut small = vec![Piece { start: 0, end: MIN_PIECE, done: 0 }];
+        let mut small = vec![Piece { start: 0, end: SPLIT_LEAST - 1, done: 0 }];
         assert_eq!(split_biggest(&mut small), None);
     }
 }

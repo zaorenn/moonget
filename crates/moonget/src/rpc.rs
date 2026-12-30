@@ -237,11 +237,20 @@ async fn dispatch(hub: &Arc<Hub>, method: &str, params: &[Value]) -> Result<Valu
         }
         "aria2.changeGlobalOption" => {
             let options = params.first().unwrap_or(&empty);
+            let speed = options.get(SPEED).map(|v| speed_of(v).ok_or_else(|| bad(format!("{SPEED} needs bytes a second, as 0, 500K or 5M")))).transpose()?;
             hub.seeding.set_defaults(Overrides::from_options(options).map_err(bad)?);
+            if let Some(n) = speed {
+                mg_engine::pace::set_limit(n);
+                hub.plan.set(&hub.data, |k| k.speed = n);
+            }
             crate::sheet::show(hub);
             Ok(json!("OK"))
         }
-        "aria2.getGlobalOption" => Ok(seed_options(hub.seeding.defaults())),
+        "aria2.getGlobalOption" => {
+            let mut o = seed_options(hub.seeding.defaults());
+            o[SPEED] = json!(hub.plan.kept().speed.to_string());
+            Ok(o)
+        }
         "aria2.getOption" => {
             let gid = param_gid(params, 0)?;
             match torrent_hash(hub, gid) {
@@ -323,6 +332,23 @@ fn torrent_hash(hub: &Hub, gid: u64) -> Option<String> {
         Named::Http(_) | Named::Guest(_) => return None,
     };
     hub.torrent.view(id, false).map(|t| t.info_hash)
+}
+
+/// The most all downloads together may come at, as aria2 names it.
+const SPEED: &str = "max-overall-download-limit";
+
+/// Bytes a second as aria2 reads them: a number, or one with K or M (1024s). 0: no limit.
+fn speed_of(v: &Value) -> Option<u64> {
+    if let Some(n) = v.as_u64() {
+        return Some(n);
+    }
+    let s = v.as_str()?.trim();
+    let (n, by) = match s.char_indices().last()? {
+        (i, 'k' | 'K') => (&s[..i], 1024),
+        (i, 'm' | 'M') => (&s[..i], 1024 * 1024),
+        _ => (s, 1),
+    };
+    n.parse::<u64>().ok()?.checked_mul(by)
 }
 
 /// The seeding limits as aria2 writes its options.
@@ -522,6 +548,13 @@ fn adding_status(p: &mg_torrent::engine::Pending) -> Value {
 #[cfg(test)]
 mod map_tests {
     use super::*;
+
+    #[test]
+    fn a_speed_is_read_as_aria2_writes_it() {
+        let s = |t: &str| speed_of(&json!(t));
+        assert_eq!((s("0"), s("500K"), s("5M"), s("123"), speed_of(&json!(77))), (Some(0), Some(500 << 10), Some(5 << 20), Some(123), Some(77)));
+        assert_eq!((s(""), s("K"), s("-1"), s("5G"), s("99999999999999999999M"), speed_of(&json!(null))), (None, None, None, None, None, None));
+    }
 
     #[test]
     fn a_torrent_map_and_an_http_bar_stay_small() {
